@@ -1,5 +1,6 @@
 import {execFile, spawn} from 'child_process';
 import fs from 'fs';
+import path from 'path';
 import {promisify} from 'util';
 
 const execFileAsync = promisify(execFile);
@@ -76,7 +77,7 @@ export async function probeMp4(filePathOrUrl: string): Promise<VideoProbeInfo> {
     const isRemote = /^https?:\/\//i.test(filePathOrUrl);
     const args = ['-v', 'error'];
     if (isRemote) {
-      args.push('-user_agent', 'Mozilla/5.0');
+      args.push('-user_agent', 'Mozilla/5.0', '-rw_timeout', '10000000');
     }
     args.push(
       '-show_entries',
@@ -87,7 +88,7 @@ export async function probeMp4(filePathOrUrl: string): Promise<VideoProbeInfo> {
       'json',
       filePathOrUrl,
     );
-    const {stdout} = await execFileAsync('ffprobe', args, {timeout: 20000});
+    const {stdout} = await execFileAsync('ffprobe', args, {timeout: isRemote ? 12000 : 20000});
     const parsed = JSON.parse(stdout) as {
       format?: {duration?: string; bit_rate?: string; size?: string};
       streams?: Array<{codec_type?: string; width?: number; height?: number}>;
@@ -389,13 +390,14 @@ export async function extractThumbnailWithFfmpeg(
   durationHint = 0,
 ): Promise<boolean> {
   try {
+    fs.mkdirSync(path.dirname(thumbOutputPath), {recursive: true});
     const isRemote = /^https?:\/\//i.test(videoPathOrUrl);
     const duration =
       durationHint > 0 ? durationHint : (await probeMp4(videoPathOrUrl)).duration;
     const seekTime = duration > 0.6 ? Math.min(duration * 0.25, 1.2) : 0.15;
     const args = ['-y'];
     if (isRemote) {
-      args.push('-user_agent', 'Mozilla/5.0');
+      args.push('-user_agent', 'Mozilla/5.0', '-rw_timeout', '12000000');
     }
     args.push(
       '-ss',
@@ -410,7 +412,7 @@ export async function extractThumbnailWithFfmpeg(
       '6',
       thumbOutputPath,
     );
-    await runProcess('ffmpeg', args, 30000);
+    await runProcess('ffmpeg', args, isRemote ? 16000 : 30000);
     return fs.existsSync(thumbOutputPath) && fs.statSync(thumbOutputPath).size > 512;
   } catch {
     return false;

@@ -43,6 +43,24 @@ function createUrlSlots(count: number, categoryId: string, startIndex = 0): UrlS
   }));
 }
 
+function normalizeExternalVideoUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}\/.+/i.test(trimmed)) {
+    return `https://${trimmed}`;
+  }
+  return trimmed;
+}
+
+function canonicalUrlKey(raw: string): string {
+  try {
+    return new URL(normalizeExternalVideoUrl(raw)).toString();
+  } catch {
+    return normalizeExternalVideoUrl(raw);
+  }
+}
+
 interface UploadQueueItem {
   localId: string;
   file: File;
@@ -295,7 +313,7 @@ export function UploadModal({
   const handleApplyBulkPaste = () => {
     const urls = bulkPasteText
       .split(/[\r\n,\s]+/)
-      .map((u) => u.trim())
+      .map((u) => normalizeExternalVideoUrl(u))
       .filter((u) => /^https?:\/\/.+/i.test(u))
       .slice(0, MAX_URL_SLOTS);
     if (urls.length === 0) {
@@ -333,7 +351,7 @@ export function UploadModal({
   };
 
   const filledUrlSlots = urlSlots.filter(
-    (s) => s.status !== 'saved' && /^https?:\/\/.+/i.test(s.videoUrl.trim()),
+    (s) => s.status !== 'saved' && s.videoUrl.trim().length > 0,
   );
   const savedUrlCount = urlSlots.filter((s) => s.status === 'saved').length;
 
@@ -343,49 +361,103 @@ export function UploadModal({
       setUrlError('أدخل رابطاً واحداً على الأقل يبدأ بـ https:// أو http://');
       return;
     }
+
+    // Validate all filled slots before sending
+    const invalidKeys = new Set<string>();
+    const preparedSlots: Array<{slot: UrlSlotItem; cleanUrl: string; fallbackTitle: string}> = [];
+    for (const slot of filledUrlSlots) {
+      const normalized = normalizeExternalVideoUrl(slot.videoUrl);
+      try {
+        const parsed = new URL(normalized);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          throw new Error('Invalid protocol');
+        }
+        const cleanUrl = parsed.toString();
+        const fallbackTitle = cleanFileNameToTitle(
+          parsed.pathname.split('/').pop() || 'هدية عبر رابط',
+        );
+        preparedSlots.push({slot, cleanUrl, fallbackTitle});
+      } catch {
+        invalidKeys.add(slot.key);
+      }
+    }
+
+    if (invalidKeys.size > 0) {
+      setUrlSlots((prev) =>
+        prev.map((s) =>
+          invalidKeys.has(s.key)
+            ? {...s, status: 'error', errorMessage: 'رابط غير صالح (تأكد من https://)'}
+            : s,
+        ),
+      );
+      if (preparedSlots.length === 0) {
+        setUrlError('يرجى التأكد من إدخال روابط صالحة تبدأ بـ https:// أو http://');
+        return;
+      }
+    }
+
     setUrlError(null);
     setUrlSubmitting(true);
 
+    const allSavedGifts: Gift[] = [];
+    let totalMergedCount = 0;
+    const CHUNK_SIZE = 8;
+
     try {
-      const payload = filledUrlSlots.map((slot) => {
-        const cleanUrl = slot.videoUrl.trim();
-        const fallbackTitle = cleanFileNameToTitle(
-          cleanUrl.split('/').pop()?.split('?')[0] || 'هدية عبر رابط',
-        );
-        return {
+      for (let start = 0; start < preparedSlots.length; start += CHUNK_SIZE) {
+        const slice = preparedSlots.slice(start, start + CHUNK_SIZE);
+        const payload = slice.map(({slot, cleanUrl, fallbackTitle}) => ({
           videoUrl: cleanUrl,
           name: slot.name.trim() || fallbackTitle,
           categoryId: slot.categoryId || urlCategoryId,
           featured: markFeatured,
           autoMerge,
-        };
-      });
+        }));
 
-      const res = await createGiftsFromUrlsBatch(payload);
-      const giftByUrl = new Map<string, Gift>();
-      for (const g of res.gifts) {
-        giftByUrl.set(g.externalVideoUrl || g.videoUrl, g);
+        const res = await createGiftsFromUrlsBatch(payload);
+        totalMergedCount += res.mergedCount;
+        allSavedGifts.push(...res.gifts);
+
+        const giftByCanonUrl = new Map<string, Gift>();
+        for (const g of res.gifts) {
+          giftByCanonUrl.set(canonicalUrlKey(g.externalVideoUrl || g.videoUrl), g);
+        }
+        const failedByCanonUrl = new Map<string, string>();
+        for (const f of res.failed || []) {
+          failedByCanonUrl.set(canonicalUrlKey(f.videoUrl), f.error);
+        }
+
+        const chunkKeySet = new Set(slice.map((item) => item.slot.key));
+        setUrlSlots((prev) =>
+          prev.map((slot) => {
+            if (!chunkKeySet.has(slot.key)) return slot;
+            const key = canonicalUrlKey(slot.videoUrl);
+            const matched = giftByCanonUrl.get(key);
+            if (matched) {
+              return {
+                ...slot,
+                videoUrl: matched.externalVideoUrl || matched.videoUrl,
+                name: matched.name,
+                status: 'saved',
+                createdGiftId: matched.id,
+                errorMessage: undefined,
+              };
+            }
+            const failErr = failedByCanonUrl.get(key);
+            if (failErr) {
+              return {
+                ...slot,
+                status: 'error',
+                errorMessage: failErr,
+              };
+            }
+            return slot;
+          }),
+        );
       }
 
-      setUrlSlots((prev) =>
-        prev.map((slot) => {
-          const clean = slot.videoUrl.trim();
-          const matched = giftByUrl.get(clean);
-          if (matched) {
-            return {
-              ...slot,
-              name: matched.name,
-              status: 'saved',
-              createdGiftId: matched.id,
-              errorMessage: undefined,
-            };
-          }
-          return slot;
-        }),
-      );
-
-      if (res.gifts.length > 0) {
-        onCompleted(res.gifts, res.mergedCount);
+      if (allSavedGifts.length > 0) {
+        onCompleted(allSavedGifts, totalMergedCount);
       }
     } catch (err) {
       setUrlError(err instanceof Error ? err.message : 'تعذر حفظ الروابط');
@@ -742,7 +814,7 @@ export function UploadModal({
             </div>
           </>
         ) : (
-          <form onSubmit={handleSubmitUrlBatch} className="flex-1 flex flex-col overflow-hidden">
+          <form onSubmit={handleSubmitUrlBatch} noValidate className="flex-1 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {/* Top Info & Bulk Controls */}
               <div className="rounded-xl bg-[#05080F] border border-[#2DD4BF]/25 p-3.5 text-xs text-slate-300 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -859,7 +931,9 @@ export function UploadModal({
                     className={`flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-xl border ${
                       slot.status === 'saved'
                         ? 'bg-emerald-500/[0.06] border-emerald-500/30'
-                        : 'bg-[#05080F] border-white/[0.08]'
+                        : slot.status === 'error'
+                          ? 'bg-rose-500/[0.06] border-rose-500/35'
+                          : 'bg-[#05080F] border-white/[0.08]'
                     }`}
                   >
                     <div className="flex items-center gap-2 flex-1 min-w-0">
@@ -871,7 +945,8 @@ export function UploadModal({
                       </span>
 
                       <input
-                        type="url"
+                        type="text"
+                        inputMode="url"
                         dir="ltr"
                         disabled={urlSubmitting || slot.status === 'saved'}
                         value={slot.videoUrl}
@@ -883,11 +958,13 @@ export function UploadModal({
                                 ? {
                                     ...s,
                                     videoUrl: val,
+                                    status: s.status === 'error' ? 'idle' : s.status,
+                                    errorMessage: undefined,
                                     name:
                                       s.name ||
-                                      (/^https?:\/\/.+\/.+/.test(val.trim())
+                                      (/^https?:\/\/.+\/.+/.test(normalizeExternalVideoUrl(val))
                                         ? cleanFileNameToTitle(
-                                            val.trim().split('/').pop()?.split('?')[0] || '',
+                                            normalizeExternalVideoUrl(val).split('/').pop()?.split('?')[0] || '',
                                           )
                                         : s.name),
                                   }
