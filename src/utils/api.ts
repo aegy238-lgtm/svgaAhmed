@@ -38,8 +38,12 @@ function buildBakedFallbackLibrary(): LibraryData {
         : videoUrl !== localPath
           ? localPath
           : `/gifts/${entry.id}.mp4`;
-      const localThumb = embedded?.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
-      const thumbnailUrl = resolveStaticUrl(localThumb, cdnBaseUrl) || localThumb;
+      const localThumb = isExternal
+        ? embedded?.embeddedThumbnailUrl || entry.thumbnail || null
+        : embedded?.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
+      const thumbnailUrl = localThumb
+        ? resolveStaticUrl(localThumb, cdnBaseUrl) || localThumb
+        : null;
 
       return {
         id: entry.id,

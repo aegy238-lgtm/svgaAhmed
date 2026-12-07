@@ -932,7 +932,7 @@ async function startServer() {
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=2592000');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.sendFile(filePath);
   });
 
@@ -983,7 +983,7 @@ async function startServer() {
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     res.sendFile(filePath);
   });
 

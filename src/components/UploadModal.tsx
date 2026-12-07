@@ -819,7 +819,7 @@ export function UploadModal({
               {/* Top Info & Bulk Controls */}
               <div className="rounded-xl bg-[#05080F] border border-[#2DD4BF]/25 p-3.5 text-xs text-slate-300 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <span>
-                  ضع كل رابط MP4 في خانه منفصلة (حتى 50 هدية دفعة واحدة). يتم استخراج الصورة المصغرة والمدة تلقائياً لتظهر كل هدية ثابتة بالمعرض مثل باقي الهدايا.
+                  ضع كل رابط MP4 في خانه منفصلة (حتى 50 هدية دفعة واحدة). تُعرض الهدية مباشرة من الفيديو الأصلي عبر الرابط دون إنشاء صور بديلة.
                 </span>
                 <button
                   type="button"

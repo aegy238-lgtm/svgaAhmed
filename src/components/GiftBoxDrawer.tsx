@@ -11,7 +11,7 @@ import {
 } from 'lucide-react';
 import {useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
-import {copyToClipboard} from '../utils/media';
+import {copyToClipboard, getGiftThumbnailSrc} from '../utils/media';
 
 interface GiftBoxDrawerProps {
   isOpen: boolean;
@@ -154,7 +154,7 @@ export function GiftBoxDrawer({
                 >
                   {gift.thumbnailUrl ? (
                     <img
-                      src={gift.thumbnailUrl}
+                      src={getGiftThumbnailSrc(gift)}
                       alt={gift.name}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"

@@ -1,3 +1,5 @@
+import type {Gift} from '../types/gift';
+
 export interface ExtractedVideoInfo {
   duration: number;
   width: number;
@@ -105,7 +107,12 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
 
     video.onloadedmetadata = () => {
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      const seekTarget = duration > 0.6 ? Math.min(duration * 0.25, 1.2) : 0.05;
+      const seekTarget =
+        duration > 2.0
+          ? Math.min(Math.max(duration * 0.45, 2.2), 5.0)
+          : duration > 0.6
+            ? duration * 0.45
+            : 0.05;
       try {
         video.currentTime = Math.min(seekTarget, Math.max(0, duration - 0.05));
       } catch {
@@ -180,4 +187,14 @@ export async function copyToClipboard(text: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function getGiftThumbnailSrc(
+  gift: Pick<Gift, 'thumbnailUrl' | 'updatedAt' | 'mergedAt'> | null | undefined,
+): string {
+  const raw = gift?.thumbnailUrl || '';
+  if (!raw) return '';
+  if (!raw.startsWith('/') || raw.includes('?')) return raw;
+  const tag = gift?.updatedAt || gift?.mergedAt;
+  return tag ? `${raw}?v=${encodeURIComponent(tag)}` : raw;
 }

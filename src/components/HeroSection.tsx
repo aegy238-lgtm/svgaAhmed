@@ -1,6 +1,7 @@
 import {Film, Play, Plus} from 'lucide-react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {getGiftThumbnailSrc} from '../utils/media';
 
 interface HeroSectionProps {
   lang: AppLanguage;
@@ -130,7 +131,7 @@ export function HeroSection({
             >
               {sideLeftGift?.thumbnailUrl ? (
                 <img
-                  src={sideLeftGift.thumbnailUrl}
+                  src={getGiftThumbnailSrc(sideLeftGift)}
                   alt={sideLeftGift.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover opacity-80"
@@ -157,7 +158,7 @@ export function HeroSection({
             >
               {sideRightGift?.thumbnailUrl ? (
                 <img
-                  src={sideRightGift.thumbnailUrl}
+                  src={getGiftThumbnailSrc(sideRightGift)}
                   alt={sideRightGift.name}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover opacity-80"
@@ -193,7 +194,7 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
-                        poster={centerGift.thumbnailUrl || undefined}
+                        poster={getGiftThumbnailSrc(centerGift) || undefined}
                         autoPlay
                         muted
                         loop
@@ -204,7 +205,7 @@ export function HeroSection({
                       />
                     ) : centerGift.thumbnailUrl ? (
                       <img
-                        src={centerGift.thumbnailUrl}
+                        src={getGiftThumbnailSrc(centerGift)}
                         alt={centerGift.name}
                         className="w-full h-full object-cover"
                       />

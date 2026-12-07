@@ -2,6 +2,7 @@ import {Check, Film, Play} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {getGiftThumbnailSrc} from '../utils/media';
 
 interface PortraitGiftCardProps {
   gift: Gift;
@@ -40,6 +41,8 @@ export function PortraitGiftCard({
   const canPlayHoverVideo = hovered && !videoFailed && Boolean(activeSrc);
   const showHoverVideo = canPlayHoverVideo && videoReady;
 
+  const resolvedThumbSrc = getGiftThumbnailSrc(gift);
+
   const durationText =
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
 
@@ -71,9 +74,9 @@ export function PortraitGiftCard({
         className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
       >
         {/* Thumbnail Image (Default for maximum performance; falls back to static video poster frame if missing) */}
-        {gift.thumbnailUrl && !thumbFailed ? (
+        {resolvedThumbSrc && !thumbFailed ? (
           <img
-            src={gift.thumbnailUrl}
+            src={resolvedThumbSrc}
             alt={gift.name}
             loading="lazy"
             referrerPolicy="no-referrer"

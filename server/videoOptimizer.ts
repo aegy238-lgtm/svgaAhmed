@@ -394,7 +394,12 @@ export async function extractThumbnailWithFfmpeg(
     const isRemote = /^https?:\/\//i.test(videoPathOrUrl);
     const duration =
       durationHint > 0 ? durationHint : (await probeMp4(videoPathOrUrl)).duration;
-    const seekTime = duration > 0.6 ? Math.min(duration * 0.25, 1.2) : 0.15;
+    const seekTime =
+      duration > 2.0
+        ? Math.min(Math.max(duration * 0.45, 2.2), 5.0)
+        : duration > 0.6
+          ? duration * 0.45
+          : 0.15;
     const args = ['-y'];
     if (isRemote) {
       args.push('-user_agent', 'Mozilla/5.0', '-rw_timeout', '12000000');

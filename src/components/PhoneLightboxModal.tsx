@@ -17,7 +17,7 @@ import {
 import {useEffect, useRef, useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {copyToClipboard, formatBytes} from '../utils/media';
+import {copyToClipboard, formatBytes, getGiftThumbnailSrc} from '../utils/media';
 
 interface PhoneLightboxModalProps {
   gifts: Gift[];
@@ -224,7 +224,7 @@ export function PhoneLightboxModal({
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
                   {gift.thumbnailUrl && (
                     <img
-                      src={gift.thumbnailUrl}
+                      src={getGiftThumbnailSrc(gift)}
                       alt={gift.name}
                       className="absolute inset-0 w-full h-full object-cover opacity-50"
                     />
@@ -240,7 +240,7 @@ export function PhoneLightboxModal({
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
                   {gift.thumbnailUrl && (
                     <img
-                      src={gift.thumbnailUrl}
+                      src={getGiftThumbnailSrc(gift)}
                       alt={gift.name}
                       className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px]"
                     />
@@ -279,7 +279,7 @@ export function PhoneLightboxModal({
                   ref={videoRef}
                   key={`${gift.id}-${activeSrc}`}
                   src={activeSrc}
-                  poster={gift.thumbnailUrl || undefined}
+                  poster={getGiftThumbnailSrc(gift) || undefined}
                   autoPlay
                   loop
                   muted={isMuted}
