@@ -27,7 +27,7 @@ interface UploadQueueItem {
   height: number;
   thumbnailBlob: Blob | null;
   thumbnailPreviewUrl: string | null;
-  status: 'extracting' | 'ready' | 'uploading' | 'done' | 'error';
+  status: 'extracting' | 'ready' | 'uploading' | 'done' | 'error' | 'unplayable';
   createdGiftId?: string;
   errorMessage?: string;
 }
@@ -108,7 +108,10 @@ export function UploadModal({
                 height: info.height,
                 thumbnailBlob: info.thumbnailBlob,
                 thumbnailPreviewUrl: info.thumbnailPreviewUrl,
-                status: 'ready',
+                status: info.playable ? 'ready' : 'unplayable',
+                errorMessage: info.playable
+                  ? undefined
+                  : 'الفيديو تالف أو غير صالح للتشغيل — لن يتم رفعه أو دمجه في الكود',
               }
             : q,
         ),
@@ -443,7 +446,7 @@ export function UploadModal({
                       {item.status === 'done' && (
                         <CheckCircle2 className="w-5 h-5 text-emerald-400" />
                       )}
-                      {item.status === 'error' && (
+                      {(item.status === 'error' || item.status === 'unplayable') && (
                         <AlertCircle className="w-5 h-5 text-rose-400" />
                       )}
                       {item.status !== 'uploading' && item.status !== 'done' && (

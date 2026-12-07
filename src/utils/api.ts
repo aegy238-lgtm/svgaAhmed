@@ -1,3 +1,4 @@
+import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
 import bakedManifest from '../data/gifts.json';
 import type {Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
 
@@ -15,26 +16,37 @@ const FALLBACK_CATEGORIES: Category[] = [
 ];
 
 function buildBakedFallbackLibrary(): LibraryData {
-  const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
-  const gifts: Gift[] = entries
-    .map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      categoryId: entry.categoryId || 'animated-gifts',
-      format: 'mp4' as const,
-      size: entry.size || 0,
-      duration: entry.duration || 0,
-      featured: Boolean(entry.featured),
-      videoFileName: `${entry.id}.mp4`,
-      thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
-      videoUrl: entry.file,
-      thumbnailUrl: entry.thumbnail || null,
-      createdAt: entry.mergedAt || new Date().toISOString(),
-      updatedAt: entry.mergedAt || new Date().toISOString(),
-      merged: true,
-      mergedAt: entry.mergedAt || new Date().toISOString(),
-      mergedFilePath: entry.file,
-    }))
+  const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
+  const rawEntries =
+    EMBEDDED_GIFTS.length > 0
+      ? EMBEDDED_GIFTS
+      : ((Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[]);
+
+  const gifts: Gift[] = rawEntries
+    .map((entry) => {
+      const embedded = embeddedById.get(entry.id);
+      const videoUrl = embedded?.embeddedVideoUrl || entry.file;
+      const thumbnailUrl = embedded?.embeddedThumbnailUrl || entry.thumbnail || null;
+      return {
+        id: entry.id,
+        name: entry.name,
+        categoryId: entry.categoryId || 'animated-gifts',
+        format: 'mp4' as const,
+        size: entry.size || 0,
+        duration: entry.duration || 0,
+        featured: Boolean(entry.featured),
+        videoFileName: `${entry.id}.mp4`,
+        thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
+        videoUrl,
+        thumbnailUrl,
+        createdAt: entry.mergedAt || new Date().toISOString(),
+        updatedAt: entry.mergedAt || new Date().toISOString(),
+        merged: true,
+        mergedAt: entry.mergedAt || new Date().toISOString(),
+        mergedFilePath: videoUrl,
+        videoAvailable: Boolean(embedded?.embeddedVideoUrl) || undefined,
+      };
+    })
     .reverse();
 
   return {
@@ -84,9 +96,35 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
 export async function fetchLibrary(): Promise<LibraryData> {
   try {
     const res = await fetch('/api/library', {cache: 'no-store'});
-    return await parseJsonResponse<LibraryData>(res);
+    const data = await parseJsonResponse<LibraryData>(res);
+    const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
+
+    if (!data.isDevMode && data.gifts.length === 0 && EMBEDDED_GIFTS.length > 0) {
+      return {
+        ...buildBakedFallbackLibrary(),
+        categories: data.categories.length > 0 ? data.categories : FALLBACK_CATEGORIES,
+      };
+    }
+
+    if (embeddedById.size > 0) {
+      data.gifts = data.gifts.map((gift) => {
+        const embedded = embeddedById.get(gift.id);
+        if (!embedded) return gift;
+        if (gift.videoAvailable === false || !data.isDevMode) {
+          return {
+            ...gift,
+            videoUrl: gift.videoAvailable ? gift.videoUrl : embedded.embeddedVideoUrl,
+            thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
+            videoAvailable: gift.videoAvailable || Boolean(embedded.embeddedVideoUrl),
+          };
+        }
+        return gift;
+      });
+    }
+
+    return data;
   } catch {
-    // Graceful static-deployment fallback using baked src/data/gifts.json
+    // Graceful static-deployment fallback using Vite-bundled embeddedGifts.ts / gifts.json
     return buildBakedFallbackLibrary();
   }
 }

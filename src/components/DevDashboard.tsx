@@ -130,6 +130,10 @@ export function DevDashboard({
     setRelinkingState({done: 0, total: 1});
     try {
       const info = await extractVideoMetadata(file);
+      if (!info.playable) {
+        onNotify('error', isAr ? 'ملف الفيديو تالف أو غير صالح للتشغيل' : 'Video file is corrupt or unplayable');
+        return;
+      }
       const res = await relinkGiftVideo({id: targetId, file, duration: info.duration});
       await onRefreshLibrary();
       notifySuccessRelink(res.message);
@@ -195,8 +199,11 @@ export function DevDashboard({
     for (let i = 0; i < matches.length; i += 1) {
       const {gift, file} = matches[i];
       try {
-        await relinkGiftVideo({id: gift.id, file});
-        restored += 1;
+        const info = await extractVideoMetadata(file);
+        if (info.playable) {
+          await relinkGiftVideo({id: gift.id, file, duration: info.duration});
+          restored += 1;
+        }
       } catch {
         // Continue restoring remaining files
       }

@@ -2,12 +2,13 @@ export interface ExtractedVideoInfo {
   duration: number;
   width: number;
   height: number;
+  playable: boolean;
   thumbnailBlob: Blob | null;
   thumbnailPreviewUrl: string | null;
 }
 
 /**
- * Extracts duration, dimensions, and a JPEG thumbnail from a local MP4 File
+ * Extracts duration, dimensions, playability, and a JPEG thumbnail from a local MP4 File
  * using an offscreen video element + canvas. Never rejects — falls back cleanly.
  */
 export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
@@ -32,10 +33,14 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
     };
 
     const timer = window.setTimeout(() => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const width = video.videoWidth || 0;
+      const height = video.videoHeight || 0;
       finish({
-        duration: Number.isFinite(video.duration) ? video.duration : 0,
-        width: video.videoWidth || 0,
-        height: video.videoHeight || 0,
+        duration,
+        width,
+        height,
+        playable: width > 0 && height > 0 && duration > 0,
         thumbnailBlob: null,
         thumbnailPreviewUrl: null,
       });
@@ -43,8 +48,21 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
 
     const captureFrame = () => {
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      const width = video.videoWidth || 640;
-      const height = video.videoHeight || 640;
+      const width = video.videoWidth || 0;
+      const height = video.videoHeight || 0;
+      const isPlayable = width > 0 && height > 0 && duration > 0;
+
+      if (!isPlayable) {
+        finish({
+          duration,
+          width,
+          height,
+          playable: false,
+          thumbnailBlob: null,
+          thumbnailPreviewUrl: null,
+        });
+        return;
+      }
 
       try {
         const maxDim = 480;
@@ -54,7 +72,7 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
         canvas.height = Math.max(1, Math.round(height * scale));
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+          finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
           return;
         }
         ctx.fillStyle = '#080A0F';
@@ -64,7 +82,7 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
         canvas.toBlob(
           (blob) => {
             if (!blob) {
-              finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+              finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
               return;
             }
             const previewUrl = URL.createObjectURL(blob);
@@ -72,6 +90,7 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
               duration,
               width,
               height,
+              playable: true,
               thumbnailBlob: blob,
               thumbnailPreviewUrl: previewUrl,
             });
@@ -80,7 +99,7 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
           0.84,
         );
       } catch {
-        finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+        finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
       }
     };
 
@@ -99,7 +118,7 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
     };
 
     video.onerror = () => {
-      finish({duration: 0, width: 0, height: 0, thumbnailBlob: null, thumbnailPreviewUrl: null});
+      finish({duration: 0, width: 0, height: 0, playable: false, thumbnailBlob: null, thumbnailPreviewUrl: null});
     };
 
     video.src = objectUrl;
