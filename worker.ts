@@ -1,5 +1,6 @@
 import {createDefaultCategories} from './src/data/defaultCategories.ts';
 import bakedManifest from './src/data/gifts.json';
+import mediaConfig from './src/data/mediaConfig.json';
 import type {Gift, MergedGiftEntry} from './src/types/gift.ts';
 
 interface AssetsFetcher {
@@ -16,31 +17,54 @@ const JSON_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
+  if (!pathOrUrl) return '';
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  if (!cdnBaseUrl) return pathOrUrl;
+  const cleanRel = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+  return `${cdnBaseUrl}${cleanRel}`;
+}
+
 function buildWorkerLibraryPayload() {
   const categories = createDefaultCategories();
   const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
+  const cdnBaseUrl =
+    typeof (mediaConfig as {cdnBaseUrl?: string})?.cdnBaseUrl === 'string'
+      ? (mediaConfig as {cdnBaseUrl: string}).cdnBaseUrl.trim().replace(/\/+$/, '')
+      : '';
 
   const gifts: Gift[] = entries
     .map((entry) => {
       const mergedAt = entry.mergedAt || '';
-      const thumbnailUrl = entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
+      const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+      const localVideoPath = entry.file || `/gifts/${entry.id}.mp4`;
+      const localThumbPath = entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
+
       return {
         id: entry.id,
         name: entry.name,
         categoryId: entry.categoryId || 'animated-gifts',
         format: 'mp4' as const,
         size: entry.size || 0,
+        originalSize: entry.originalSize || entry.size || 0,
+        optimized: Boolean(entry.optimized),
+        savedPercent: entry.savedPercent || 0,
         duration: entry.duration || 0,
+        width: entry.width,
+        height: entry.height,
         featured: Boolean(entry.featured),
+        sourceType: isExternal ? ('external' as const) : ('local' as const),
+        externalVideoUrl: isExternal ? entry.file : null,
         videoFileName: `${entry.id}.mp4`,
-        thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
-        videoUrl: entry.file || `/gifts/${entry.id}.mp4`,
-        thumbnailUrl,
+        thumbnailFileName: localThumbPath ? `${entry.id}.jpg` : null,
+        videoUrl: isExternal ? entry.file : resolveCdnUrl(localVideoPath, cdnBaseUrl),
+        fallbackVideoUrl: isExternal ? undefined : localVideoPath,
+        thumbnailUrl: resolveCdnUrl(localThumbPath, cdnBaseUrl) || localThumbPath,
         createdAt: mergedAt,
         updatedAt: mergedAt,
         merged: true,
         mergedAt,
-        mergedFilePath: entry.file || `/gifts/${entry.id}.mp4`,
+        mergedFilePath: localVideoPath,
         videoAvailable: true,
       };
     })
@@ -49,6 +73,7 @@ function buildWorkerLibraryPayload() {
   return {
     isDevMode: false,
     nextSequence: gifts.length + 1,
+    cdnBaseUrl,
     categories,
     gifts,
     manifest: [],
@@ -56,9 +81,36 @@ function buildWorkerLibraryPayload() {
       totalGifts: gifts.length,
       mergedGifts: gifts.length,
       totalSizeBytes: gifts.reduce((acc, g) => acc + (g.size || 0), 0),
+      totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size || 0), 0),
+      optimizedGifts: gifts.filter((g) => g.optimized).length,
       categoriesCount: categories.length,
     },
   };
+}
+
+function withStaticHeaders(response: Response, pathname: string): Response {
+  if (!response.ok && response.status !== 206) {
+    return response;
+  }
+
+  const headers = new Headers(response.headers);
+  headers.set('X-Content-Type-Options', 'nosniff');
+
+  if (pathname.startsWith('/assets/')) {
+    headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+  } else if (pathname.startsWith('/gifts/')) {
+    headers.set('Cache-Control', 'public, max-age=604800');
+  } else if (pathname.startsWith('/thumbnails/')) {
+    headers.set('Cache-Control', 'public, max-age=2592000');
+  } else if (pathname === '/' || pathname.endsWith('.html')) {
+    headers.set('Cache-Control', 'no-cache');
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export default {
@@ -85,6 +137,8 @@ export default {
         pathname.startsWith('/api/gifts') ||
         pathname.startsWith('/api/categories') ||
         pathname.startsWith('/api/backup') ||
+        pathname.startsWith('/api/media-config') ||
+        pathname.startsWith('/api/project') ||
         pathname === '/api/manifest';
 
       if (isWriteOrAdminRoute) {
@@ -102,6 +156,7 @@ export default {
       });
     }
 
-    return env.ASSETS.fetch(request);
+    const assetResponse = await env.ASSETS.fetch(request);
+    return withStaticHeaders(assetResponse, pathname);
   },
 };

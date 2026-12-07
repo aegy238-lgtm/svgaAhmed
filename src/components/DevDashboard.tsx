@@ -8,11 +8,14 @@ import {
   Eye,
   FileJson,
   FolderPlus,
+  Globe,
+  Link2,
   Loader2,
   Lock,
   Pencil,
   Plus,
   ShieldCheck,
+  Sparkles,
   Star,
   Trash2,
   Unlink,
@@ -20,9 +23,9 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import {useRef, useState} from 'react';
-import type {AppLanguage, Category, Gift, MergedGiftEntry} from '../types/gift';
-import {relinkGiftVideo} from '../utils/api';
+import {useEffect, useRef, useState} from 'react';
+import type {AppLanguage, Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
+import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
 
 interface DevDashboardProps {
@@ -30,6 +33,8 @@ interface DevDashboardProps {
   gifts: Gift[];
   categories: Category[];
   manifest: MergedGiftEntry[];
+  cdnBaseUrl?: string;
+  stats?: LibraryData['stats'];
   mergingIds: Set<string>;
   isMergingAll: boolean;
   onBackToShowcase: () => void;
@@ -58,6 +63,8 @@ export function DevDashboard({
   gifts,
   categories,
   manifest,
+  cdnBaseUrl = '',
+  stats,
   mergingIds,
   isMergingAll,
   onBackToShowcase,
@@ -87,10 +94,19 @@ export function DevDashboard({
   const [atomicModalOpen, setAtomicModalOpen] = useState(false);
   const [atomicConfirmChecked, setAtomicConfirmChecked] = useState(false);
   const [isAtomicDeleting, setIsAtomicDeleting] = useState(false);
-  const [activeTab, setActiveTab] = useState<'gifts' | 'categories' | 'manifest'>('gifts');
+  const [activeTab, setActiveTab] = useState<'gifts' | 'categories' | 'links' | 'manifest'>('gifts');
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
   const [copiedManifest, setCopiedManifest] = useState(false);
+  const [isOptimizingAll, setIsOptimizingAll] = useState(false);
+  const [isCompressingProject, setIsCompressingProject] = useState(false);
+  const [draftCdnUrl, setDraftCdnUrl] = useState(cdnBaseUrl);
+  const [savingCdn, setSavingCdn] = useState(false);
+  const [copiedLinksKind, setCopiedLinksKind] = useState<'txt' | 'json' | string | null>(null);
+
+  useEffect(() => {
+    setDraftCdnUrl(cdnBaseUrl);
+  }, [cdnBaseUrl]);
 
   // Category CRUD state
   const [newCatAr, setNewCatAr] = useState('');
@@ -102,6 +118,16 @@ export function DevDashboard({
 
   const missingVideoGifts = gifts.filter((g) => g.videoAvailable === false);
   const unmergedCount = gifts.filter((g) => !g.merged && g.videoAvailable !== false).length;
+  const unoptimizedCount = gifts.filter(
+    (g) => g.sourceType !== 'external' && g.videoAvailable !== false && !g.optimized,
+  ).length;
+  const totalCurrentBytes = stats?.totalSizeBytes ?? gifts.reduce((acc, g) => acc + g.size, 0);
+  const totalOriginalBytes =
+    stats?.totalOriginalSizeBytes ??
+    gifts.reduce((acc, g) => acc + (g.originalSize || g.size), 0);
+  const totalSavedBytes = Math.max(0, totalOriginalBytes - totalCurrentBytes);
+  const totalSavedPercent =
+    totalOriginalBytes > 0 ? ((totalSavedBytes / totalOriginalBytes) * 100).toFixed(1) : '0.0';
 
   const handleExportBackup = () => {
     window.location.href = '/api/backup/export';
@@ -275,6 +301,90 @@ export function DevDashboard({
     }
   };
 
+  const resolveGiftFullLink = (gift: Gift) => {
+    const raw = gift.externalVideoUrl || gift.videoUrl;
+    if (!raw) return '';
+    if (/^https?:\/\//i.test(raw)) return raw;
+    return `${window.location.origin}${raw.startsWith('/') ? raw : `/${raw}`}`;
+  };
+
+  const handleOptimizeAll = async () => {
+    if (isOptimizingAll) return;
+    setIsOptimizingAll(true);
+    try {
+      const res = await optimizeAllGifts();
+      await onRefreshLibrary();
+      onNotify(res.optimizedCount > 0 ? 'success' : 'info', res.message);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'تعذر ضغط الفيديوهات');
+    } finally {
+      setIsOptimizingAll(false);
+    }
+  };
+
+  const handleCompressProject = async () => {
+    if (isCompressingProject) return;
+    setIsCompressingProject(true);
+    try {
+      const res = await compressProject();
+      await onRefreshLibrary();
+      onNotify('success', res.message);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'تعذر ضغط المشروع');
+    } finally {
+      setIsCompressingProject(false);
+    }
+  };
+
+  const handleSaveCdn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingCdn) return;
+    setSavingCdn(true);
+    try {
+      const res = await updateMediaConfig(draftCdnUrl.trim());
+      await onRefreshLibrary();
+      onNotify('success', res.message);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'تعذر حفظ إعدادات CDN');
+    } finally {
+      setSavingCdn(false);
+    }
+  };
+
+  const handleCopyAllLinks = async (format: 'txt' | 'json') => {
+    const payload =
+      format === 'txt'
+        ? gifts.map((g) => `${g.id} | ${g.name} | ${resolveGiftFullLink(g)}`).join('\n')
+        : JSON.stringify(
+            gifts.map((g) => ({
+              id: g.id,
+              name: g.name,
+              categoryId: g.categoryId,
+              size: g.size,
+              duration: g.duration,
+              videoUrl: resolveGiftFullLink(g),
+              thumbnailUrl: g.thumbnailUrl
+                ? /^https?:\/\//i.test(g.thumbnailUrl)
+                  ? g.thumbnailUrl
+                  : `${window.location.origin}${g.thumbnailUrl}`
+                : null,
+            })),
+            null,
+            2,
+          );
+    const ok = await copyToClipboard(payload);
+    if (ok) {
+      setCopiedLinksKind(format);
+      onNotify(
+        'success',
+        isAr
+          ? `تم نسخ روابط ${gifts.length} هدية بصيغة ${format.toUpperCase()}`
+          : `Copied ${gifts.length} streaming links (${format.toUpperCase()})`,
+      );
+      window.setTimeout(() => setCopiedLinksKind(null), 1600);
+    }
+  };
+
   return (
     <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6">
       {/* Dev-Only Visibility Guarantee Banner */}
@@ -409,6 +519,27 @@ export function DevDashboard({
 
           <button
             type="button"
+            disabled={isOptimizingAll || unoptimizedCount === 0}
+            onClick={handleOptimizeAll}
+            className="h-9 px-3.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            title={
+              isAr
+                ? 'ضغط الفيديوهات غير المضغوطة بخوارزمية SSIM مع الحفاظ على الجودة'
+                : 'Compress unoptimized videos using SSIM-guarded encoding'
+            }
+          >
+            {isOptimizingAll ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {isAr ? `ضغط ذكي (${unoptimizedCount})` : `Optimize (${unoptimizedCount})`}
+            </span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExportBackup}
             className="h-9 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
@@ -505,6 +636,18 @@ export function DevDashboard({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('links')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'links'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>{isAr ? 'الضغط وروابط البث' : 'Compression & Links'}</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('manifest')}
             className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'manifest'
@@ -519,9 +662,14 @@ export function DevDashboard({
           </button>
         </div>
 
-        <span className="font-code text-xs text-slate-400" dir="ltr">
-          public/gifts/ · public/gifts-manifest.json
-        </span>
+        <div className="flex items-center gap-3 text-xs font-code text-slate-400" dir="ltr">
+          <span>
+            {formatBytes(totalCurrentBytes)}
+            {totalSavedBytes > 0 ? ` (-${totalSavedPercent}%)` : ''}
+          </span>
+          <span>·</span>
+          <span>public/gifts/</span>
+        </div>
       </div>
 
       {/* TAB 1: GIFTS TABLE */}
@@ -637,7 +785,18 @@ export function DevDashboard({
                           </button>
                         </td>
                         <td className="py-2 px-4 font-code text-slate-300 tabular-nums whitespace-nowrap">
-                          {formatBytes(gift.size)}
+                          <div className="flex items-center gap-1.5">
+                            <span>
+                              {gift.sourceType === 'external' && gift.size === 0
+                                ? 'URL'
+                                : formatBytes(gift.size)}
+                            </span>
+                            {gift.savedPercent && gift.savedPercent > 0 ? (
+                              <span className="text-[10px] text-emerald-400 font-semibold">
+                                -{gift.savedPercent}%
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="py-2 px-4 font-code text-slate-300 tabular-nums whitespace-nowrap">
                           {formatDuration(gift.duration)}
@@ -842,7 +1001,210 @@ export function DevDashboard({
         </div>
       )}
 
-      {/* TAB 3: LIVE MANIFEST JSON */}
+      {/* TAB 3: COMPRESSION STATS, CDN & DIRECT LINKS */}
+      {activeTab === 'links' && (
+        <div className="space-y-5">
+          {/* Compression Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="rounded-xl bg-[#0A101B] border border-white/[0.08] p-4">
+              <p className="text-[11px] text-slate-400">
+                {isAr ? 'الحجم الإجمالي الحالي' : 'Current Total Size'}
+              </p>
+              <p className="font-code text-xl font-bold text-white mt-1" dir="ltr">
+                {formatBytes(totalCurrentBytes)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#0A101B] border border-white/[0.08] p-4">
+              <p className="text-[11px] text-slate-400">
+                {isAr ? 'الحجم قبل الضغط' : 'Original Size'}
+              </p>
+              <p className="font-code text-xl font-bold text-slate-300 mt-1" dir="ltr">
+                {formatBytes(totalOriginalBytes)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#0A101B] border border-emerald-500/25 p-4">
+              <p className="text-[11px] text-emerald-300/85">
+                {isAr ? 'المساحة الموفّرة (SSIM-Guarded)' : 'Saved Space (SSIM-Guarded)'}
+              </p>
+              <p className="font-code text-xl font-bold text-emerald-400 mt-1" dir="ltr">
+                -{totalSavedPercent}% ({formatBytes(totalSavedBytes)})
+              </p>
+            </div>
+            <div className="rounded-xl bg-[#0A101B] border border-white/[0.08] p-4">
+              <p className="text-[11px] text-slate-400">
+                {isAr ? 'هدايا محسّنة / إجمالي' : 'Optimized / Total'}
+              </p>
+              <p className="font-code text-xl font-bold text-[#5EEAD4] mt-1" dir="ltr">
+                {stats?.optimizedGifts ?? gifts.filter((g) => g.optimized).length} / {gifts.length}
+              </p>
+            </div>
+          </div>
+
+          {/* CDN Base URL Form + Programmatic Project Shrink */}
+          <div className="rounded-xl bg-[#0A101B] border border-emerald-500/25 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-emerald-400" />
+                <span>
+                  {isAr
+                    ? 'ضغط المشروع برمجياً (إزالة التكرار + ضغط 540p + الصور المصغرة)'
+                    : 'Programmatic Project Compression (Dedup + 540p + Thumbnails)'}
+                </span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                {isAr
+                  ? 'يحذف أي نسخ مكررة بين storage و public ويضغط الفيديوهات والصور المصغرة بأقل حجم ممكن مع الحفاظ على دقة العرض.'
+                  : 'Deduplicates storage vs public folders and shrinks all MP4s & JPEG thumbnails while keeping crisp phone playback.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={isCompressingProject}
+              onClick={handleCompressProject}
+              className="h-10 px-5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04120F] font-bold text-xs inline-flex items-center justify-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isCompressingProject ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4" />
+              )}
+              <span>{isAr ? 'ضغط المشروع الآن' : 'Compress Project Now'}</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleSaveCdn}
+            className="rounded-xl bg-[#0A101B] border border-white/[0.08] p-5 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                  <Globe className="w-4 h-4 text-[#2DD4BF]" />
+                  <span>
+                    {isAr
+                      ? 'ربط دومين بث خارجي (CDN Base URL — اختياري)'
+                      : 'External CDN Base URL (Optional)'}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-1 leading-relaxed">
+                  {isAr
+                    ? 'إذا رفعت مجلد gifts على Cloudflare R2 أو BunnyCDN أو أي سيرفر، ضع الرابط الأساسي هنا ليتم تشغيل كل الهدايا عبر الروابط تلقائياً مع بقاء /gifts/ كنسخة احتياطية.'
+                    : 'Point all /gifts/*.mp4 and /thumbnails/*.jpg assets to an external CDN origin (e.g. Cloudflare R2 / BunnyCDN) with automatic local fallback.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <input
+                type="text"
+                dir="ltr"
+                value={draftCdnUrl}
+                onChange={(e) => setDraftCdnUrl(e.target.value)}
+                placeholder="https://cdn.yourdomain.com"
+                className="flex-1 h-10 px-3.5 rounded-lg bg-[#05080F] border border-white/[0.12] text-xs font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60"
+              />
+              <button
+                type="submit"
+                disabled={savingCdn}
+                className="h-10 px-5 rounded-lg accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center justify-center gap-1.5 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                {savingCdn ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                <span>{isAr ? 'حفظ رابط CDN' : 'Save CDN URL'}</span>
+              </button>
+            </div>
+          </form>
+
+          {/* Playable Direct Links Table */}
+          <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#070B14] border-b border-white/[0.07] flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-slate-300 font-medium">
+                {isAr
+                  ? `روابط البث المباشر لكل الهدايا (${gifts.length})`
+                  : `Direct playable streaming links (${gifts.length})`}
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleCopyAllLinks('txt')}
+                  className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedLinksKind === 'txt' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isAr ? 'نسخ كل الروابط (TXT)' : 'Copy All (TXT)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleCopyAllLinks('json')}
+                  className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {copiedLinksKind === 'json' ? (
+                    <Check className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <FileJson className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  )}
+                  <span>{isAr ? 'نسخ JSON' : 'Copy JSON'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="divide-y divide-white/[0.06] max-h-[460px] overflow-y-auto">
+              {gifts.map((gift) => {
+                const fullUrl = resolveGiftFullLink(gift);
+                return (
+                  <div
+                    key={gift.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-white/[0.02]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span className="font-code text-[#5EEAD4] font-semibold shrink-0" dir="ltr">
+                        {gift.id}
+                      </span>
+                      <span className="text-slate-200 truncate max-w-[170px] shrink-0">
+                        {gift.name}
+                      </span>
+                      <span
+                        className="font-code text-[11px] text-slate-400 truncate"
+                        dir="ltr"
+                        title={fullUrl}
+                      >
+                        {fullUrl}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyToClipboard(fullUrl);
+                        if (ok) {
+                          setCopiedLinksKind(gift.id);
+                          onNotify('info', isAr ? `تم نسخ رابط ${gift.id}` : `Copied ${gift.id} URL`);
+                          window.setTimeout(() => setCopiedLinksKind(null), 1400);
+                        }
+                      }}
+                      className="h-7 px-2.5 rounded-md bg-white/[0.05] hover:bg-white/[0.12] text-[11px] text-slate-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {copiedLinksKind === gift.id ? (
+                        <Check className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="w-3 h-3" />
+                      )}
+                      <span>{isAr ? 'نسخ' : 'Copy'}</span>
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: LIVE MANIFEST JSON */}
       {activeTab === 'manifest' && (
         <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] overflow-hidden">
           <div className="px-5 py-3.5 bg-[#070B14] border-b border-white/[0.07] flex items-center justify-between gap-3">

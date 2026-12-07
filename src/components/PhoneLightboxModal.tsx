@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Link2,
   Loader2,
   Pause,
   Play,
@@ -54,6 +55,7 @@ export function PhoneLightboxModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const gift =
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
@@ -151,6 +153,23 @@ export function PhoneLightboxModal({
       setCopiedId(true);
       onNotify('info', isAr ? `تم نسخ الكود ${gift.id}` : `Copied ${gift.id}`);
       window.setTimeout(() => setCopiedId(false), 1500);
+    }
+  };
+
+  const handleCopyVideoUrl = async () => {
+    const raw = gift.externalVideoUrl || gift.videoUrl;
+    if (!raw) return;
+    const fullUrl = /^https?:\/\//i.test(raw)
+      ? raw
+      : `${window.location.origin}${raw.startsWith('/') ? raw : `/${raw}`}`;
+    const ok = await copyToClipboard(fullUrl);
+    if (ok) {
+      setCopiedLink(true);
+      onNotify(
+        'success',
+        isAr ? `تم نسخ رابط الفيديو المباشر (${gift.id})` : `Copied direct video URL (${gift.id})`,
+      );
+      window.setTimeout(() => setCopiedLink(false), 1500);
     }
   };
 
@@ -432,6 +451,19 @@ export function PhoneLightboxModal({
                 <Check className="w-4 h-4 text-emerald-400" />
               ) : (
                 <Copy className="w-4 h-4" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyVideoUrl}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              title={isAr ? 'نسخ رابط الفيديو المباشر' : 'Copy Direct Video URL'}
+            >
+              {copiedLink ? (
+                <Check className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Link2 className="w-4 h-4 text-[#5EEAD4]" />
               )}
             </button>
 

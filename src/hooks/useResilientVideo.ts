@@ -15,14 +15,25 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     const embeddedUrl = embeddedVideoById.get(gift.id);
     const list = [
       gift.videoUrl,
+      gift.externalVideoUrl,
       gift.fallbackVideoUrl,
       embeddedUrl,
-      gift.merged ? `/gifts/${gift.id}.mp4` : undefined,
-      gift.videoFileName ? `/api/media/videos/${gift.videoFileName}` : undefined,
+      gift.merged && gift.sourceType !== 'external' ? `/gifts/${gift.id}.mp4` : undefined,
+      gift.sourceType !== 'external' && gift.videoFileName
+        ? `/api/media/videos/${gift.videoFileName}`
+        : undefined,
     ].filter((u): u is string => Boolean(u && u.trim()));
 
     return Array.from(new Set(list));
-  }, [gift?.id, gift?.videoUrl, gift?.fallbackVideoUrl, gift?.merged, gift?.videoFileName]);
+  }, [
+    gift?.id,
+    gift?.videoUrl,
+    gift?.externalVideoUrl,
+    gift?.fallbackVideoUrl,
+    gift?.merged,
+    gift?.sourceType,
+    gift?.videoFileName,
+  ]);
 
   const candidatesKey = candidates.join('|');
   const [attemptIndex, setAttemptIndex] = useState(0);
@@ -65,7 +76,8 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
 
     for (const url of candidates) {
       try {
-        const res = await fetch(url, {credentials: 'same-origin'});
+        const isSameOrigin = !/^https?:\/\//i.test(url) || url.startsWith(window.location.origin);
+        const res = await fetch(url, {credentials: isSameOrigin ? 'same-origin' : 'omit'});
         if (!res.ok) continue;
         const ct = (res.headers.get('content-type') || '').toLowerCase();
         if (ct.includes('text/html')) continue;

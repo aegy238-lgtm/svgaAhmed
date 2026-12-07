@@ -14,10 +14,16 @@ export interface Gift {
   categoryId: string;
   format: 'mp4';
   size: number;
+  originalSize?: number;
+  optimized?: boolean;
+  savedPercent?: number;
+  ssim?: number;
   duration: number;
   width?: number;
   height?: number;
   featured?: boolean;
+  sourceType?: 'local' | 'external';
+  externalVideoUrl?: string | null;
   videoFileName: string;
   thumbnailFileName: string | null;
   videoUrl: string;
@@ -39,14 +45,25 @@ export interface MergedGiftEntry {
   thumbnail?: string | null;
   categoryId?: string;
   size?: number;
+  originalSize?: number;
+  optimized?: boolean;
+  savedPercent?: number;
   duration?: number;
+  width?: number;
+  height?: number;
   featured?: boolean;
+  sourceType?: 'local' | 'external';
   mergedAt?: string;
+}
+
+export interface MediaConfig {
+  cdnBaseUrl: string;
 }
 
 export interface LibraryData {
   isDevMode: boolean;
   nextSequence: number;
+  cdnBaseUrl?: string;
   categories: Category[];
   gifts: Gift[];
   manifest: MergedGiftEntry[];
@@ -54,6 +71,8 @@ export interface LibraryData {
     totalGifts: number;
     mergedGifts: number;
     totalSizeBytes: number;
+    totalOriginalSizeBytes?: number;
+    optimizedGifts?: number;
     categoriesCount: number;
   };
 }

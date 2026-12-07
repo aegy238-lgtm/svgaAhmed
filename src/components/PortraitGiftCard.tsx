@@ -70,7 +70,7 @@ export function PortraitGiftCard({
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
         className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
       >
-        {/* Thumbnail Image (Default for maximum performance; stays visible until video frame is ready) */}
+        {/* Thumbnail Image (Default for maximum performance; falls back to static video poster frame if missing) */}
         {gift.thumbnailUrl && !thumbFailed ? (
           <img
             src={gift.thumbnailUrl}
@@ -79,6 +79,16 @@ export function PortraitGiftCard({
             referrerPolicy="no-referrer"
             onError={() => setThumbFailed(true)}
             className={`w-full h-full object-cover transition-opacity duration-200 ${
+              showHoverVideo ? 'opacity-0' : 'opacity-100'
+            }`}
+          />
+        ) : gift.videoUrl ? (
+          <video
+            src={`${gift.videoUrl}#t=0.5`}
+            muted
+            playsInline
+            preload="metadata"
+            className={`w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />

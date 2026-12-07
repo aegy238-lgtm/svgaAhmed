@@ -1,21 +1,47 @@
 import {
   AlertCircle,
   CheckCircle2,
+  ClipboardPaste,
   Film,
+  Link2,
   Loader2,
+  Plus,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
 import type {Category, Gift} from '../types/gift';
-import {mergeGiftToCode, uploadGiftFile} from '../utils/api';
+import {createGiftsFromUrlsBatch, mergeGiftToCode, uploadGiftFile} from '../utils/api';
 import {
   cleanFileNameToTitle,
   extractVideoMetadata,
   formatBytes,
   formatDuration,
 } from '../utils/media';
+
+const MAX_URL_SLOTS = 50;
+
+interface UrlSlotItem {
+  key: string;
+  videoUrl: string;
+  name: string;
+  categoryId: string;
+  status: 'idle' | 'saved' | 'error';
+  createdGiftId?: string;
+  errorMessage?: string;
+}
+
+function createUrlSlots(count: number, categoryId: string, startIndex = 0): UrlSlotItem[] {
+  return Array.from({length: count}, (_, i) => ({
+    key: `slot-${Date.now()}-${startIndex + i}-${Math.random().toString(36).slice(2, 6)}`,
+    videoUrl: '',
+    name: '',
+    categoryId,
+    status: 'idle',
+  }));
+}
 
 interface UploadQueueItem {
   localId: string;
@@ -29,6 +55,8 @@ interface UploadQueueItem {
   thumbnailPreviewUrl: string | null;
   status: 'extracting' | 'ready' | 'uploading' | 'done' | 'error' | 'unplayable';
   createdGiftId?: string;
+  finalSize?: number;
+  savedPercent?: number;
   errorMessage?: string;
 }
 
@@ -48,20 +76,42 @@ export function UploadModal({
   onCompleted,
 }: UploadModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [mode, setMode] = useState<'file' | 'url'>('file');
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [bulkCategoryId, setBulkCategoryId] = useState<string>(
     defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
   );
   const [autoMerge, setAutoMerge] = useState(true);
   const [markFeatured, setMarkFeatured] = useState(false);
+  const [smartOptimize, setSmartOptimize] = useState(true);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
+  // Multi-slot URL batch mode state (up to 50 separate gift slots)
+  const [urlSlots, setUrlSlots] = useState<UrlSlotItem[]>(() =>
+    createUrlSlots(
+      10,
+      defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
+    ),
+  );
+  const [urlCategoryId, setUrlCategoryId] = useState<string>(
+    defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
+  );
+  const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
+  const [bulkPasteText, setBulkPasteText] = useState('');
+  const [urlError, setUrlError] = useState<string | null>(null);
+  const [urlSubmitting, setUrlSubmitting] = useState(false);
+
   useEffect(() => {
     if (isOpen) {
-      setBulkCategoryId(
-        defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
+      const cat =
+        defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts';
+      setBulkCategoryId(cat);
+      setUrlCategoryId(cat);
+      setUrlSlots((prev) =>
+        prev.map((s) => (s.videoUrl.trim() === '' && s.status === 'idle' ? {...s, categoryId: cat} : s)),
       );
+      setUrlError(null);
     }
   }, [isOpen, defaultCategoryId, categories]);
 
@@ -170,6 +220,7 @@ export function UploadModal({
           width: item.width || undefined,
           height: item.height || undefined,
           featured: markFeatured,
+          optimize: smartOptimize,
           thumbnailBlob: item.thumbnailBlob,
         });
 
@@ -195,7 +246,13 @@ export function UploadModal({
         setQueue((prev) =>
           prev.map((q) =>
             q.localId === item.localId
-              ? {...q, status: 'done', createdGiftId}
+              ? {
+                  ...q,
+                  status: 'done',
+                  createdGiftId,
+                  finalSize: finalGift.size,
+                  savedPercent: finalGift.savedPercent,
+                }
               : q,
           ),
         );
@@ -217,12 +274,135 @@ export function UploadModal({
     }
   };
 
+  const applyUrlCategoryToAll = (catId: string) => {
+    setUrlCategoryId(catId);
+    setUrlSlots((prev) =>
+      prev.map((slot) => (slot.status !== 'saved' ? {...slot, categoryId: catId} : slot)),
+    );
+  };
+
+  const expandUrlSlots = (targetOrDelta: number, absolute = false) => {
+    setUrlSlots((prev) => {
+      const nextCount = Math.min(
+        MAX_URL_SLOTS,
+        absolute ? Math.max(prev.length, targetOrDelta) : prev.length + targetOrDelta,
+      );
+      if (nextCount <= prev.length) return prev;
+      return [...prev, ...createUrlSlots(nextCount - prev.length, urlCategoryId, prev.length)];
+    });
+  };
+
+  const handleApplyBulkPaste = () => {
+    const urls = bulkPasteText
+      .split(/[\r\n,\s]+/)
+      .map((u) => u.trim())
+      .filter((u) => /^https?:\/\/.+/i.test(u))
+      .slice(0, MAX_URL_SLOTS);
+    if (urls.length === 0) {
+      setUrlError('لم يتم العثور على روابط تبدأ بـ https:// أو http:// في النص الملصوق');
+      return;
+    }
+    setUrlError(null);
+    setUrlSlots((prev) => {
+      const next = [...prev];
+      for (const url of urls) {
+        const emptyIdx = next.findIndex((s) => s.videoUrl.trim() === '' && s.status !== 'saved');
+        const derived = cleanFileNameToTitle(url.split('/').pop()?.split('?')[0] || '');
+        if (emptyIdx !== -1) {
+          next[emptyIdx] = {
+            ...next[emptyIdx],
+            videoUrl: url,
+            name: next[emptyIdx].name || derived,
+            status: 'idle',
+            errorMessage: undefined,
+          };
+        } else if (next.length < MAX_URL_SLOTS) {
+          next.push({
+            key: `slot-${Date.now()}-${next.length}-${Math.random().toString(36).slice(2, 6)}`,
+            videoUrl: url,
+            name: derived,
+            categoryId: urlCategoryId,
+            status: 'idle',
+          });
+        }
+      }
+      return next;
+    });
+    setBulkPasteText('');
+    setBulkPasteOpen(false);
+  };
+
+  const filledUrlSlots = urlSlots.filter(
+    (s) => s.status !== 'saved' && /^https?:\/\/.+/i.test(s.videoUrl.trim()),
+  );
+  const savedUrlCount = urlSlots.filter((s) => s.status === 'saved').length;
+
+  const handleSubmitUrlBatch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (filledUrlSlots.length === 0 || urlSubmitting) {
+      setUrlError('أدخل رابطاً واحداً على الأقل يبدأ بـ https:// أو http://');
+      return;
+    }
+    setUrlError(null);
+    setUrlSubmitting(true);
+
+    try {
+      const payload = filledUrlSlots.map((slot) => {
+        const cleanUrl = slot.videoUrl.trim();
+        const fallbackTitle = cleanFileNameToTitle(
+          cleanUrl.split('/').pop()?.split('?')[0] || 'هدية عبر رابط',
+        );
+        return {
+          videoUrl: cleanUrl,
+          name: slot.name.trim() || fallbackTitle,
+          categoryId: slot.categoryId || urlCategoryId,
+          featured: markFeatured,
+          autoMerge,
+        };
+      });
+
+      const res = await createGiftsFromUrlsBatch(payload);
+      const giftByUrl = new Map<string, Gift>();
+      for (const g of res.gifts) {
+        giftByUrl.set(g.externalVideoUrl || g.videoUrl, g);
+      }
+
+      setUrlSlots((prev) =>
+        prev.map((slot) => {
+          const clean = slot.videoUrl.trim();
+          const matched = giftByUrl.get(clean);
+          if (matched) {
+            return {
+              ...slot,
+              name: matched.name,
+              status: 'saved',
+              createdGiftId: matched.id,
+              errorMessage: undefined,
+            };
+          }
+          return slot;
+        }),
+      );
+
+      if (res.gifts.length > 0) {
+        onCompleted(res.gifts, res.mergedCount);
+      }
+    } catch (err) {
+      setUrlError(err instanceof Error ? err.message : 'تعذر حفظ الروابط');
+    } finally {
+      setUrlSubmitting(false);
+    }
+  };
+
   const handleClose = () => {
-    if (isUploading) return;
+    if (isUploading || urlSubmitting) return;
     for (const item of queue) {
       if (item.thumbnailPreviewUrl) URL.revokeObjectURL(item.thumbnailPreviewUrl);
     }
     setQueue([]);
+    setUrlSlots(createUrlSlots(10, urlCategoryId));
+    setBulkPasteOpen(false);
+    setBulkPasteText('');
     onClose();
   };
 
@@ -250,15 +430,15 @@ export function UploadModal({
             >
               <span className="font-brand text-[#2DD4BF]">ADD NEW GIFT</span>
               <span className="text-slate-500">·</span>
-              <span>رفع هدايا متحركة (MP4)</span>
+              <span>إضافة هدايا متحركة</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              يتم إنشاء ID تلقائي واستخراج الصورة المصغرة والمدة ودمج الملف في الكود تلقائياً
+              ضغط ذكي مع الحفاظ على الجودة (SSIM-Guarded) أو ربط مباشر عبر روابط CDN/MP4
             </p>
           </div>
           <button
             type="button"
-            disabled={isUploading}
+            disabled={isUploading || urlSubmitting}
             onClick={handleClose}
             className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
             aria-label="إغلاق"
@@ -267,141 +447,484 @@ export function UploadModal({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          <div
-            onDragOver={(e) => {
-              e.preventDefault();
-              setIsDragging(true);
-            }}
-            onDragLeave={() => setIsDragging(false)}
-            onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
-            className={`rounded-xl border-2 border-dashed p-7 text-center cursor-pointer transition-colors ${
-              isDragging
-                ? 'border-[#2DD4BF] bg-[#2DD4BF]/10'
-                : 'border-white/[0.14] bg-[#05080F]/70 hover:border-[#2DD4BF]/50'
-            }`}
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="video/mp4,.mp4"
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                if (e.target.files) addFiles(e.target.files);
-                e.target.value = '';
-              }}
-            />
-            <div className="w-12 h-12 mx-auto rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] flex items-center justify-center mb-3">
-              <Upload className="w-6 h-6" />
-            </div>
-            <p className="text-sm font-semibold text-white">
-              اسحب ملفات MP4 هنا أو اضغط لاختيار الملفات
-            </p>
-            <p className="text-xs text-slate-400 mt-1">
-              يدعم رفع عدة فيديوهات دفعة واحدة · الحد الأقصى 150 MB لكل ملف
-            </p>
+        {/* Mode Switcher Tabs */}
+        <div className="px-6 pt-4 flex items-center gap-2">
+          <div className="inline-flex p-1 rounded-xl bg-[#05080F] border border-white/[0.08]">
+            <button
+              type="button"
+              disabled={isUploading || urlSubmitting}
+              onClick={() => setMode('file')}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mode === 'file'
+                  ? 'accent-gradient-bg text-[#04120F]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>رفع ملفات MP4</span>
+            </button>
+            <button
+              type="button"
+              disabled={isUploading || urlSubmitting}
+              onClick={() => setMode('url')}
+              className={`h-8 px-3.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                mode === 'url'
+                  ? 'accent-gradient-bg text-[#04120F]'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>إضافة عبر رابط مباشر (URL)</span>
+            </button>
           </div>
+        </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
-            <div className="flex items-center gap-2.5">
-              <label htmlFor="bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
-                التصنيف:
-              </label>
-              <select
-                id="bulk-cat"
-                value={bulkCategoryId}
-                onChange={(e) => applyCategoryToAll(e.target.value)}
-                className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
+        {mode === 'file' ? (
+          <>
+            <div className="flex-1 overflow-y-auto p-6 space-y-5">
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDragging(true);
+                }}
+                onDragLeave={() => setIsDragging(false)}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+                className={`rounded-xl border-2 border-dashed p-7 text-center cursor-pointer transition-colors ${
+                  isDragging
+                    ? 'border-[#2DD4BF] bg-[#2DD4BF]/10'
+                    : 'border-white/[0.14] bg-[#05080F]/70 hover:border-[#2DD4BF]/50'
+                }`}
               >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.id}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
                 <input
-                  type="checkbox"
-                  checked={markFeatured}
-                  onChange={(e) => setMarkFeatured(e.target.checked)}
-                  className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/mp4,.mp4"
+                  multiple
+                  className="hidden"
+                  onChange={(e) => {
+                    if (e.target.files) addFiles(e.target.files);
+                    e.target.value = '';
+                  }}
                 />
-                <span>إضافة للمختارات المميزة</span>
-              </label>
-
-              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={autoMerge}
-                  onChange={(e) => setAutoMerge(e.target.checked)}
-                  className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
-                />
-                <span>دمج تلقائي في الكود (MERGE TO CODE)</span>
-              </label>
-            </div>
-          </div>
-
-          {queue.length > 0 && (
-            <div className="space-y-2.5">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>قائمة الملفات ({queue.length})</span>
-                {doneCount > 0 && (
-                  <span className="text-emerald-400 font-code">
-                    تم رفع {doneCount} / {queue.length}
-                  </span>
-                )}
+                <div className="w-12 h-12 mx-auto rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] flex items-center justify-center mb-3">
+                  <Upload className="w-6 h-6" />
+                </div>
+                <p className="text-sm font-semibold text-white">
+                  اسحب ملفات MP4 هنا أو اضغط لاختيار الملفات
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  يدعم رفع عدة فيديوهات دفعة واحدة · الحد الأقصى 150 MB لكل ملف
+                </p>
               </div>
 
-              <div className="space-y-2">
-                {queue.map((item) => (
-                  <div
-                    key={item.localId}
-                    className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#05080F] border border-white/[0.08]"
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+                <div className="flex items-center gap-2.5">
+                  <label htmlFor="bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
+                    التصنيف:
+                  </label>
+                  <select
+                    id="bulk-cat"
+                    value={bulkCategoryId}
+                    onChange={(e) => applyCategoryToAll(e.target.value)}
+                    className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
                   >
-                    <div className="w-14 h-16 rounded-lg bg-[#0E1828] overflow-hidden shrink-0 flex items-center justify-center border border-white/[0.06]">
-                      {item.thumbnailPreviewUrl ? (
-                        <img
-                          src={item.thumbnailPreviewUrl}
-                          alt={item.name}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <Film className="w-5 h-5 text-slate-500" />
-                      )}
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="inline-flex items-center gap-2 text-xs text-[#5EEAD4] font-medium cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={smartOptimize}
+                      onChange={(e) => setSmartOptimize(e.target.checked)}
+                      className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                    />
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>ضغط ذكي (SSIM-Guarded)</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={markFeatured}
+                      onChange={(e) => setMarkFeatured(e.target.checked)}
+                      className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                    />
+                    <span>مختارات مميزة</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoMerge}
+                      onChange={(e) => setAutoMerge(e.target.checked)}
+                      className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                    />
+                    <span>دمج تلقائي (MERGE)</span>
+                  </label>
+                </div>
+              </div>
+
+              {queue.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between text-xs text-slate-400">
+                    <span>قائمة الملفات ({queue.length})</span>
+                    {doneCount > 0 && (
+                      <span className="text-emerald-400 font-code">
+                        تم رفع {doneCount} / {queue.length}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="space-y-2">
+                    {queue.map((item) => (
+                      <div
+                        key={item.localId}
+                        className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#05080F] border border-white/[0.08]"
+                      >
+                        <div className="w-14 h-16 rounded-lg bg-[#0E1828] overflow-hidden shrink-0 flex items-center justify-center border border-white/[0.06]">
+                          {item.thumbnailPreviewUrl ? (
+                            <img
+                              src={item.thumbnailPreviewUrl}
+                              alt={item.name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Film className="w-5 h-5 text-slate-500" />
+                          )}
+                        </div>
+
+                        <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                          <input
+                            type="text"
+                            value={item.name}
+                            disabled={item.status === 'uploading' || item.status === 'done'}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setQueue((prev) =>
+                                prev.map((q) => (q.localId === item.localId ? {...q, name: val} : q)),
+                              );
+                            }}
+                            placeholder="اسم الهدية"
+                            className="sm:col-span-6 h-8 px-2.5 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-white focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
+                          />
+
+                          <select
+                            value={item.categoryId}
+                            disabled={item.status === 'uploading' || item.status === 'done'}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setQueue((prev) =>
+                                prev.map((q) =>
+                                  q.localId === item.localId ? {...q, categoryId: val} : q,
+                                ),
+                              );
+                            }}
+                            className="sm:col-span-6 h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
+                          >
+                            {categories.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.name}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="sm:col-span-12 flex flex-wrap items-center gap-2 text-[11px] font-code text-slate-400">
+                            <span>MP4</span>
+                            <span>·</span>
+                            <span>{formatBytes(item.finalSize || item.file.size)}</span>
+                            {item.savedPercent && item.savedPercent > 0 && (
+                              <span className="text-emerald-400 font-semibold">
+                                (-{item.savedPercent}%)
+                              </span>
+                            )}
+                            <span>·</span>
+                            <span>{formatDuration(item.duration)}</span>
+                            {item.createdGiftId && (
+                              <>
+                                <span>·</span>
+                                <span className="text-[#5EEAD4] font-semibold">
+                                  {item.createdGiftId}
+                                </span>
+                              </>
+                            )}
+                            {item.errorMessage && (
+                              <span className="text-rose-400 font-sans">{item.errorMessage}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-end gap-2 shrink-0">
+                          {item.status === 'extracting' && (
+                            <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
+                              <span>تحليل</span>
+                            </span>
+                          )}
+                          {item.status === 'uploading' && (
+                            <span className="inline-flex items-center gap-1 text-xs text-[#2DD4BF]">
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              <span>{smartOptimize ? 'ضغط ورفع...' : 'رفع...'}</span>
+                            </span>
+                          )}
+                          {item.status === 'done' && (
+                            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                          )}
+                          {(item.status === 'error' || item.status === 'unplayable') && (
+                            <AlertCircle className="w-5 h-5 text-rose-400" />
+                          )}
+                          {item.status !== 'uploading' && item.status !== 'done' && (
+                            <button
+                              type="button"
+                              onClick={() => removeItem(item.localId)}
+                              className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
+                              title="إزالة من القائمة"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex items-center justify-between gap-3">
+              <div className="text-xs text-slate-400">
+                {extractingCount > 0
+                  ? `جاري استخراج معلومات ${extractingCount} ملف...`
+                  : readyCount > 0
+                    ? `${readyCount} ملف جاهز للضغط والحفظ`
+                    : doneCount > 0
+                      ? `تم حفظ ${doneCount} هدية بنجاح`
+                      : 'اختر ملفات MP4 للبدء'}
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={handleClose}
+                  className="h-10 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 transition-colors disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                >
+                  {doneCount > 0 && readyCount === 0 ? 'إغلاق' : 'إلغاء'}
+                </button>
+
+                {readyCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={isUploading || extractingCount > 0}
+                    onClick={handleUploadAll}
+                    className="h-10 px-5 rounded-lg accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center gap-2 transition-all disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                  >
+                    {isUploading ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>جاري المعالجة...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload className="w-4 h-4" />
+                        <span>رفع وحفظ ({readyCount})</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={handleSubmitUrlBatch} className="flex-1 flex flex-col overflow-hidden">
+            <div className="flex-1 overflow-y-auto p-6 space-y-4">
+              {/* Top Info & Bulk Controls */}
+              <div className="rounded-xl bg-[#05080F] border border-[#2DD4BF]/25 p-3.5 text-xs text-slate-300 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span>
+                  ضع كل رابط MP4 في خانه منفصلة (حتى 50 هدية دفعة واحدة). يتم استخراج الصورة المصغرة والمدة تلقائياً لتظهر كل هدية ثابتة بالمعرض مثل باقي الهدايا.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBulkPasteOpen((v) => !v)}
+                  className="h-8 px-3 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[11px] font-bold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5" />
+                  <span>{bulkPasteOpen ? 'إخفاء اللصق السريع' : 'لصق قائمة روابط'}</span>
+                </button>
+              </div>
+
+              {bulkPasteOpen && (
+                <div className="rounded-xl bg-[#05080F] border border-white/[0.1] p-3.5 space-y-2.5">
+                  <textarea
+                    rows={4}
+                    dir="ltr"
+                    value={bulkPasteText}
+                    onChange={(e) => setBulkPasteText(e.target.value)}
+                    placeholder={'https://example.com/gift1.mp4\nhttps://example.com/gift2.mp4\n...'}
+                    className="w-full p-3 rounded-lg bg-[#0A101B] border border-white/[0.12] text-xs font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setBulkPasteOpen(false)}
+                      className="h-8 px-3 rounded-lg bg-white/[0.05] text-xs text-slate-300 cursor-pointer"
+                    >
+                      إلغاء
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkPaste}
+                      className="h-8 px-4 rounded-lg accent-gradient-bg text-[#04120F] text-xs font-bold cursor-pointer"
+                    >
+                      توزيع الروابط في الخانات
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Bulk Category + Flags + Expand Rows */}
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
+                <div className="flex items-center gap-2">
+                  <label htmlFor="url-bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
+                    التصنيف:
+                  </label>
+                  <select
+                    id="url-bulk-cat"
+                    value={urlCategoryId}
+                    onChange={(e) => applyUrlCategoryToAll(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
+                  >
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={markFeatured}
+                      onChange={(e) => setMarkFeatured(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#2DD4BF] rounded cursor-pointer"
+                    />
+                    <span>مختارات مميزة</span>
+                  </label>
+
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoMerge}
+                      onChange={(e) => setAutoMerge(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#2DD4BF] rounded cursor-pointer"
+                    />
+                    <span>دمج تلقائي (MERGE)</span>
+                  </label>
+
+                  {urlSlots.length < MAX_URL_SLOTS && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => expandUrlSlots(10, false)}
+                        className="h-7 px-2.5 rounded-md bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Plus className="w-3 h-3 text-[#2DD4BF]" />
+                        <span>10 خانات</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => expandUrlSlots(MAX_URL_SLOTS, true)}
+                        className="h-7 px-2.5 rounded-md bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/30 text-[11px] font-semibold text-[#5EEAD4] cursor-pointer"
+                      >
+                        فتح 50 خانة
+                      </button>
                     </div>
+                  )}
+                </div>
+              </div>
 
-                    <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-2">
+              {/* Numbered URL Slots List (1 .. 50) */}
+              <div className="space-y-2">
+                {urlSlots.map((slot, index) => (
+                  <div
+                    key={slot.key}
+                    className={`flex flex-col sm:flex-row sm:items-center gap-2 p-2.5 rounded-xl border ${
+                      slot.status === 'saved'
+                        ? 'bg-emerald-500/[0.06] border-emerald-500/30'
+                        : 'bg-[#05080F] border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 flex-1 min-w-0">
+                      <span
+                        className="w-7 h-7 rounded-lg bg-[#0A101B] border border-white/[0.08] font-code text-[11px] text-slate-400 flex items-center justify-center shrink-0 tabular-nums"
+                        dir="ltr"
+                      >
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+
                       <input
-                        type="text"
-                        value={item.name}
-                        disabled={item.status === 'uploading' || item.status === 'done'}
+                        type="url"
+                        dir="ltr"
+                        disabled={urlSubmitting || slot.status === 'saved'}
+                        value={slot.videoUrl}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setQueue((prev) =>
-                            prev.map((q) => (q.localId === item.localId ? {...q, name: val} : q)),
-                          );
-                        }}
-                        placeholder="اسم الهدية"
-                        className="sm:col-span-6 h-8 px-2.5 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-white focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
-                      />
-
-                      <select
-                        value={item.categoryId}
-                        disabled={item.status === 'uploading' || item.status === 'done'}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setQueue((prev) =>
-                            prev.map((q) =>
-                              q.localId === item.localId ? {...q, categoryId: val} : q,
+                          setUrlSlots((prev) =>
+                            prev.map((s) =>
+                              s.key === slot.key
+                                ? {
+                                    ...s,
+                                    videoUrl: val,
+                                    name:
+                                      s.name ||
+                                      (/^https?:\/\/.+\/.+/.test(val.trim())
+                                        ? cleanFileNameToTitle(
+                                            val.trim().split('/').pop()?.split('?')[0] || '',
+                                          )
+                                        : s.name),
+                                  }
+                                : s,
                             ),
                           );
                         }}
-                        className="sm:col-span-6 h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
+                        placeholder={`رابط الهدية #${index + 1} (https://...mp4)`}
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0A101B] border border-white/[0.1] text-xs font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2 sm:w-[300px] shrink-0">
+                      <input
+                        type="text"
+                        disabled={urlSubmitting || slot.status === 'saved'}
+                        value={slot.name}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setUrlSlots((prev) =>
+                            prev.map((s) => (s.key === slot.key ? {...s, name: val} : s)),
+                          );
+                        }}
+                        placeholder="الاسم (اختياري)"
+                        className="flex-1 min-w-0 h-8 px-2.5 rounded-md bg-[#0A101B] border border-white/[0.1] text-xs text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
+                      />
+
+                      <select
+                        disabled={urlSubmitting || slot.status === 'saved'}
+                        value={slot.categoryId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setUrlSlots((prev) =>
+                            prev.map((s) => (s.key === slot.key ? {...s, categoryId: val} : s)),
+                          );
+                        }}
+                        className="w-[125px] h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.1] text-[11px] text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
                       >
                         {categories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
@@ -410,106 +933,87 @@ export function UploadModal({
                         ))}
                       </select>
 
-                      <div className="sm:col-span-12 flex flex-wrap items-center gap-2 text-[11px] font-code text-slate-400">
-                        <span>MP4</span>
-                        <span>·</span>
-                        <span>{formatBytes(item.file.size)}</span>
-                        <span>·</span>
-                        <span>{formatDuration(item.duration)}</span>
-                        {item.createdGiftId && (
-                          <>
-                            <span>·</span>
-                            <span className="text-[#5EEAD4] font-semibold">
-                              {item.createdGiftId}
-                            </span>
-                          </>
-                        )}
-                        {item.errorMessage && (
-                          <span className="text-rose-400 font-sans">{item.errorMessage}</span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 shrink-0">
-                      {item.status === 'extracting' && (
-                        <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
-                          <span>تحليل</span>
+                      {slot.status === 'saved' ? (
+                        <span
+                          className="font-code text-[10px] font-semibold text-emerald-400 inline-flex items-center gap-1 shrink-0"
+                          dir="ltr"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          <span>{slot.createdGiftId}</span>
                         </span>
-                      )}
-                      {item.status === 'uploading' && (
-                        <span className="inline-flex items-center gap-1 text-xs text-[#2DD4BF]">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>رفع...</span>
-                        </span>
-                      )}
-                      {item.status === 'done' && (
-                        <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                      )}
-                      {(item.status === 'error' || item.status === 'unplayable') && (
-                        <AlertCircle className="w-5 h-5 text-rose-400" />
-                      )}
-                      {item.status !== 'uploading' && item.status !== 'done' && (
+                      ) : slot.videoUrl ? (
                         <button
                           type="button"
-                          onClick={() => removeItem(item.localId)}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
-                          title="إزالة من القائمة"
+                          disabled={urlSubmitting}
+                          onClick={() =>
+                            setUrlSlots((prev) =>
+                              prev.map((s) =>
+                                s.key === slot.key ? {...s, videoUrl: '', name: ''} : s,
+                              ),
+                            )
+                          }
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-white/5 cursor-pointer shrink-0"
+                          title="مسح الخانة"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <X className="w-3.5 h-3.5" />
                         </button>
-                      )}
+                      ) : null}
                     </div>
                   </div>
                 ))}
               </div>
+
+              {urlError && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3.5 py-2.5 text-xs text-rose-300">
+                  {urlError}
+                </div>
+              )}
             </div>
-          )}
-        </div>
 
-        <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex items-center justify-between gap-3">
-          <div className="text-xs text-slate-400">
-            {extractingCount > 0
-              ? `جاري استخراج معلومات ${extractingCount} ملف...`
-              : readyCount > 0
-                ? `${readyCount} ملف جاهز للرفع والحفظ`
-                : doneCount > 0
-                  ? `تم رفع ${doneCount} هدية بنجاح`
-                  : 'اختر ملفات MP4 للبدء'}
-          </div>
+            <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-slate-400">
+                {urlSubmitting
+                  ? `جاري استخراج الصور والمدة وحفظ ${filledUrlSlots.length} هدية...`
+                  : savedUrlCount > 0 && filledUrlSlots.length === 0
+                    ? `تم حفظ ${savedUrlCount} هدية بالروابط بنجاح`
+                    : `خانات معروضة: ${urlSlots.length} / ${MAX_URL_SLOTS} · جاهز للحفظ: ${filledUrlSlots.length}`}
+              </div>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              disabled={isUploading}
-              onClick={handleClose}
-              className="h-10 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 transition-colors disabled:opacity-40 whitespace-nowrap cursor-pointer"
-            >
-              {doneCount > 0 && readyCount === 0 ? 'إغلاق' : 'إلغاء'}
-            </button>
-
-            {readyCount > 0 && (
-              <button
-                type="button"
-                disabled={isUploading || extractingCount > 0}
-                onClick={handleUploadAll}
-                className="h-10 px-5 rounded-lg accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center gap-2 transition-all disabled:opacity-50 whitespace-nowrap cursor-pointer"
-              >
-                {isUploading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>جاري الرفع...</span>
-                  </>
-                ) : (
-                  <>
-                    <Upload className="w-4 h-4" />
-                    <span>رفع وحفظ ({readyCount})</span>
-                  </>
+              <div className="flex items-center gap-2.5">
+                {savedUrlCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={urlSubmitting}
+                    onClick={() => setUrlSlots(createUrlSlots(10, urlCategoryId))}
+                    className="h-10 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#5EEAD4] cursor-pointer"
+                  >
+                    دفعة جديدة
+                  </button>
                 )}
-              </button>
-            )}
-          </div>
-        </div>
+                <button
+                  type="button"
+                  disabled={urlSubmitting}
+                  onClick={handleClose}
+                  className="h-10 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 cursor-pointer"
+                >
+                  إغلاق
+                </button>
+                <button
+                  type="submit"
+                  disabled={urlSubmitting || filledUrlSlots.length === 0}
+                  className="h-10 px-5 rounded-lg accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                >
+                  {urlSubmitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Link2 className="w-4 h-4" />
+                  )}
+                  <span>حفظ الكل دفعة واحدة ({filledUrlSlots.length})</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
       </div>
     </div>
   );

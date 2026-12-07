@@ -587,6 +587,8 @@ export default function App() {
             gifts={gifts}
             categories={categories}
             manifest={manifest}
+            cdnBaseUrl={library?.cdnBaseUrl}
+            stats={library?.stats}
             mergingIds={mergingIds}
             isMergingAll={isMergingAll}
             onBackToShowcase={() => setActiveView('showcase')}

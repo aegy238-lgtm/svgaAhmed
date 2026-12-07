@@ -1,11 +1,26 @@
 import {createDefaultCategories} from '../data/defaultCategories';
 import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
 import bakedManifest from '../data/gifts.json';
-import type {Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
+import mediaConfig from '../data/mediaConfig.json';
+import type {Category, Gift, LibraryData, MediaConfig, MergedGiftEntry} from '../types/gift';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
+function getStaticCdnBaseUrl(): string {
+  const raw = (mediaConfig as Partial<MediaConfig>)?.cdnBaseUrl;
+  return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+}
+
+function resolveStaticUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
+  if (!pathOrUrl) return '';
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  if (!cdnBaseUrl) return pathOrUrl;
+  const cleanRel = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+  return `${cdnBaseUrl}${cleanRel}`;
+}
+
 function buildBakedFallbackLibrary(): LibraryData {
+  const cdnBaseUrl = getStaticCdnBaseUrl();
   const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
   const rawEntries =
     EMBEDDED_GIFTS.length > 0
@@ -15,20 +30,32 @@ function buildBakedFallbackLibrary(): LibraryData {
   const gifts: Gift[] = rawEntries
     .map((entry) => {
       const embedded = embeddedById.get(entry.id);
-      const videoUrl = embedded?.embeddedVideoUrl || entry.file;
-      const fallbackVideoUrl =
-        embedded?.embeddedVideoUrl && entry.file !== embedded.embeddedVideoUrl
-          ? entry.file
+      const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+      const localPath = embedded?.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
+      const videoUrl = isExternal ? localPath : resolveStaticUrl(localPath, cdnBaseUrl);
+      const fallbackVideoUrl = isExternal
+        ? undefined
+        : videoUrl !== localPath
+          ? localPath
           : `/gifts/${entry.id}.mp4`;
-      const thumbnailUrl = embedded?.embeddedThumbnailUrl || entry.thumbnail || null;
+      const localThumb = embedded?.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
+      const thumbnailUrl = resolveStaticUrl(localThumb, cdnBaseUrl) || localThumb;
+
       return {
         id: entry.id,
         name: entry.name,
         categoryId: entry.categoryId || 'animated-gifts',
         format: 'mp4' as const,
         size: entry.size || 0,
+        originalSize: entry.originalSize || entry.size || 0,
+        optimized: Boolean(entry.optimized),
+        savedPercent: entry.savedPercent || 0,
         duration: entry.duration || 0,
+        width: entry.width,
+        height: entry.height,
         featured: Boolean(entry.featured),
+        sourceType: isExternal ? ('external' as const) : ('local' as const),
+        externalVideoUrl: isExternal ? localPath : null,
         videoFileName: `${entry.id}.mp4`,
         thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
         videoUrl,
@@ -38,8 +65,8 @@ function buildBakedFallbackLibrary(): LibraryData {
         updatedAt: entry.mergedAt || new Date().toISOString(),
         merged: true,
         mergedAt: entry.mergedAt || new Date().toISOString(),
-        mergedFilePath: entry.file || videoUrl,
-        videoAvailable: Boolean(embedded?.embeddedVideoUrl) || undefined,
+        mergedFilePath: localPath,
+        videoAvailable: true,
       };
     })
     .reverse();
@@ -47,6 +74,7 @@ function buildBakedFallbackLibrary(): LibraryData {
   return {
     isDevMode: false,
     nextSequence: gifts.length + 1,
+    cdnBaseUrl,
     categories: FALLBACK_CATEGORIES,
     gifts,
     manifest: [],
@@ -54,6 +82,8 @@ function buildBakedFallbackLibrary(): LibraryData {
       totalGifts: gifts.length,
       mergedGifts: gifts.length,
       totalSizeBytes: gifts.reduce((acc, g) => acc + g.size, 0),
+      totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size), 0),
+      optimizedGifts: gifts.filter((g) => g.optimized).length,
       categoriesCount: FALLBACK_CATEGORIES.length,
     },
   };
@@ -106,28 +136,25 @@ export async function fetchLibrary(): Promise<LibraryData> {
         const embedded = embeddedById.get(gift.id);
         if (!embedded) return gift;
 
-        // In published/shared builds, ALWAYS prefer the Vite-bundled asset URL from embeddedGifts.ts
-        // and retain the static /gifts/*.mp4 path as an automatic fallback.
         if (!data.isDevMode || gift.videoAvailable === false) {
           return {
             ...gift,
-            videoUrl: embedded.embeddedVideoUrl || gift.videoUrl,
-            fallbackVideoUrl: gift.videoUrl !== embedded.embeddedVideoUrl ? gift.videoUrl : `/gifts/${gift.id}.mp4`,
-            thumbnailUrl: embedded.embeddedThumbnailUrl || gift.thumbnailUrl,
-            videoAvailable: Boolean(embedded.embeddedVideoUrl) || gift.videoAvailable,
+            videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
+            fallbackVideoUrl: gift.fallbackVideoUrl || embedded.embeddedVideoUrl || `/gifts/${gift.id}.mp4`,
+            thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
+            videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
           };
         }
 
         return {
           ...gift,
-          fallbackVideoUrl: embedded.embeddedVideoUrl,
+          fallbackVideoUrl: gift.fallbackVideoUrl || embedded.embeddedVideoUrl,
         };
       });
     }
 
     return data;
   } catch {
-    // Graceful static-deployment fallback using Vite-bundled embeddedGifts.ts / gifts.json
     return buildBakedFallbackLibrary();
   }
 }
@@ -140,6 +167,7 @@ export async function uploadGiftFile(params: {
   width?: number;
   height?: number;
   featured?: boolean;
+  optimize?: boolean;
   thumbnailBlob?: Blob | null;
 }): Promise<{message: string; gift: Gift}> {
   const formData = new FormData();
@@ -151,6 +179,7 @@ export async function uploadGiftFile(params: {
   formData.append('categoryId', params.categoryId);
   formData.append('duration', String(params.duration || 0));
   if (params.featured) formData.append('featured', 'true');
+  if (params.optimize === false) formData.append('optimize', 'false');
   if (params.width) formData.append('width', String(params.width));
   if (params.height) formData.append('height', String(params.height));
 
@@ -159,6 +188,87 @@ export async function uploadGiftFile(params: {
     body: formData,
   });
   return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function createGiftFromUrl(params: {
+  videoUrl: string;
+  thumbnailUrl?: string;
+  name: string;
+  categoryId: string;
+  duration?: number;
+  size?: number;
+  width?: number;
+  height?: number;
+  featured?: boolean;
+  autoMerge?: boolean;
+}): Promise<{message: string; gift: Gift}> {
+  const res = await fetch('/api/gifts/from-url', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function createGiftsFromUrlsBatch(
+  items: Array<{
+    videoUrl: string;
+    thumbnailUrl?: string;
+    name?: string;
+    categoryId: string;
+    featured?: boolean;
+    autoMerge?: boolean;
+  }>,
+): Promise<{
+  message: string;
+  gifts: Gift[];
+  mergedCount: number;
+  failed: Array<{index: number; videoUrl: string; error: string}>;
+}> {
+  const res = await fetch('/api/gifts/from-urls-batch', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({items}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function optimizeAllGifts(): Promise<{
+  message: string;
+  optimizedCount: number;
+  skippedCount: number;
+  totalSavedBytes: number;
+}> {
+  const res = await fetch('/api/gifts/optimize-all', {
+    method: 'POST',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function compressProject(): Promise<{
+  message: string;
+  compressedVideos: number;
+  dedupedBytes: number;
+  videosSavedBytes: number;
+  thumbsSavedBytes: number;
+  totalFreedBytes: number;
+}> {
+  const res = await fetch('/api/project/compress', {
+    method: 'POST',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function updateMediaConfig(cdnBaseUrl: string): Promise<{
+  message: string;
+  config: MediaConfig;
+}> {
+  const res = await fetch('/api/media-config', {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({cdnBaseUrl}),
+  });
+  return parseJsonResponse(res);
 }
 
 export async function relinkGiftVideo(params: {
