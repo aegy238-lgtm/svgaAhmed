@@ -52,7 +52,8 @@ export function UploadModal({
   const [bulkCategoryId, setBulkCategoryId] = useState<string>(
     defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
   );
-  const [autoMerge, setAutoMerge] = useState(false);
+  const [autoMerge, setAutoMerge] = useState(true);
+  const [markFeatured, setMarkFeatured] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
 
@@ -64,7 +65,6 @@ export function UploadModal({
     }
   }, [isOpen, defaultCategoryId, categories]);
 
-  // Cleanup object URLs on unmount
   useEffect(() => {
     return () => {
       for (const item of queue) {
@@ -77,8 +77,7 @@ export function UploadModal({
 
   const addFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList).filter((f) => {
-      const isMp4 = f.type === 'video/mp4' || f.name.toLowerCase().endsWith('.mp4');
-      return isMp4;
+      return f.type === 'video/mp4' || f.name.toLowerCase().endsWith('.mp4');
     });
     if (incoming.length === 0) return;
 
@@ -97,7 +96,6 @@ export function UploadModal({
 
     setQueue((prev) => [...prev, ...initialItems]);
 
-    // Extract thumbnail, duration & dimensions sequentially so browser memory stays smooth even for large batches
     for (const item of initialItems) {
       const info = await extractVideoMetadata(item.file);
       setQueue((prev) =>
@@ -140,9 +138,7 @@ export function UploadModal({
   const removeItem = (localId: string) => {
     setQueue((prev) => {
       const target = prev.find((i) => i.localId === localId);
-      if (target?.thumbnailPreviewUrl) {
-        URL.revokeObjectURL(target.thumbnailPreviewUrl);
-      }
+      if (target?.thumbnailPreviewUrl) URL.revokeObjectURL(target.thumbnailPreviewUrl);
       return prev.filter((i) => i.localId !== localId);
     });
   };
@@ -170,6 +166,7 @@ export function UploadModal({
           duration: item.duration,
           width: item.width || undefined,
           height: item.height || undefined,
+          featured: markFeatured,
           thumbnailBlob: item.thumbnailBlob,
         });
 
@@ -180,7 +177,7 @@ export function UploadModal({
             finalGift = mergeRes.gift;
             mergedCount += 1;
           } catch {
-            // Gift uploaded even if auto-merge skipped
+            // Gift uploaded safely even if merge skipped
           }
         }
 
@@ -232,38 +229,35 @@ export function UploadModal({
       onClick={handleClose}
     >
       <div
-        className="w-full max-w-3xl max-h-[90vh] rounded-2xl bg-[#0D1320] border border-white/[0.1] shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-3xl max-h-[90vh] rounded-2xl bg-[#0A101B] border border-white/[0.1] shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
         <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between gap-4">
           <div>
             <h2
               id="upload-modal-title"
-              className="text-base sm:text-lg font-bold text-[#F4F1EA] flex items-center gap-2"
+              className="text-base sm:text-lg font-bold text-white flex items-center gap-2"
             >
-              <span className="font-brand text-[#D4AF37]">ADD NEW GIFT</span>
+              <span className="font-brand text-[#2DD4BF]">ADD NEW GIFT</span>
               <span className="text-slate-500">·</span>
               <span>رفع هدايا متحركة (MP4)</span>
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              ارفع ملفاً واحداً أو عدة ملفات دفعة واحدة — يتم إنشاء ID تلقائي واستخراج الصورة المصغرة والمدة تلقائياً
+              يتم إنشاء ID تلقائي واستخراج الصورة المصغرة والمدة ودمج الملف في الكود تلقائياً
             </p>
           </div>
           <button
             type="button"
             disabled={isUploading}
             onClick={handleClose}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40"
+            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] disabled:opacity-40 cursor-pointer"
             aria-label="إغلاق"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 space-y-5">
-          {/* Dropzone */}
           <div
             onDragOver={(e) => {
               e.preventDefault();
@@ -274,8 +268,8 @@ export function UploadModal({
             onClick={() => fileInputRef.current?.click()}
             className={`rounded-xl border-2 border-dashed p-7 text-center cursor-pointer transition-colors ${
               isDragging
-                ? 'border-[#D4AF37] bg-[#D4AF37]/10'
-                : 'border-white/[0.14] bg-[#080A0F]/60 hover:border-[#D4AF37]/50'
+                ? 'border-[#2DD4BF] bg-[#2DD4BF]/10'
+                : 'border-white/[0.14] bg-[#05080F]/70 hover:border-[#2DD4BF]/50'
             }`}
           >
             <input
@@ -289,10 +283,10 @@ export function UploadModal({
                 e.target.value = '';
               }}
             />
-            <div className="w-12 h-12 mx-auto rounded-xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center mb-3">
+            <div className="w-12 h-12 mx-auto rounded-xl bg-[#2DD4BF]/15 text-[#2DD4BF] flex items-center justify-center mb-3">
               <Upload className="w-6 h-6" />
             </div>
-            <p className="text-sm font-semibold text-[#F4F1EA]">
+            <p className="text-sm font-semibold text-white">
               اسحب ملفات MP4 هنا أو اضغط لاختيار الملفات
             </p>
             <p className="text-xs text-slate-400 mt-1">
@@ -300,17 +294,16 @@ export function UploadModal({
             </p>
           </div>
 
-          {/* Batch Category Selector + Auto Merge Option */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
             <div className="flex items-center gap-2.5">
               <label htmlFor="bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
-                التصنيف الافتراضي:
+                التصنيف:
               </label>
               <select
                 id="bulk-cat"
                 value={bulkCategoryId}
                 onChange={(e) => applyCategoryToAll(e.target.value)}
-                className="h-9 px-3 rounded-lg bg-[#080A0F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#D4AF37]/60"
+                className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
               >
                 {categories.map((cat) => (
                   <option key={cat.id} value={cat.id}>
@@ -320,18 +313,29 @@ export function UploadModal({
               </select>
             </div>
 
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={autoMerge}
-                onChange={(e) => setAutoMerge(e.target.checked)}
-                className="w-4 h-4 accent-[#D4AF37] rounded cursor-pointer"
-              />
-              <span>دمج تلقائي في الكود (MERGE TO CODE) فور الرفع</span>
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={markFeatured}
+                  onChange={(e) => setMarkFeatured(e.target.checked)}
+                  className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                />
+                <span>إضافة للمختارات المميزة</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoMerge}
+                  onChange={(e) => setAutoMerge(e.target.checked)}
+                  className="w-4 h-4 accent-[#2DD4BF] rounded cursor-pointer"
+                />
+                <span>دمج تلقائي في الكود (MERGE TO CODE)</span>
+              </label>
+            </div>
           </div>
 
-          {/* Queue List */}
           {queue.length > 0 && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between text-xs text-slate-400">
@@ -347,22 +351,20 @@ export function UploadModal({
                 {queue.map((item) => (
                   <div
                     key={item.localId}
-                    className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#080A0F] border border-white/[0.08]"
+                    className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#05080F] border border-white/[0.08]"
                   >
-                    {/* Extracted Thumbnail */}
-                    <div className="w-16 h-12 rounded-lg bg-[#101829] overflow-hidden shrink-0 flex items-center justify-center border border-white/[0.06]">
+                    <div className="w-14 h-16 rounded-lg bg-[#0E1828] overflow-hidden shrink-0 flex items-center justify-center border border-white/[0.06]">
                       {item.thumbnailPreviewUrl ? (
                         <img
                           src={item.thumbnailPreviewUrl}
                           alt={item.name}
-                          className="w-full h-full object-contain"
+                          className="w-full h-full object-cover"
                         />
                       ) : (
                         <Film className="w-5 h-5 text-slate-500" />
                       )}
                     </div>
 
-                    {/* Editable Name + Category */}
                     <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
                         type="text"
@@ -375,7 +377,7 @@ export function UploadModal({
                           );
                         }}
                         placeholder="اسم الهدية"
-                        className="sm:col-span-6 h-8 px-2.5 rounded-md bg-[#0E1522] border border-white/[0.09] text-xs text-white focus:outline-none focus:border-[#D4AF37]/60 disabled:opacity-60"
+                        className="sm:col-span-6 h-8 px-2.5 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-white focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
                       />
 
                       <select
@@ -389,7 +391,7 @@ export function UploadModal({
                             ),
                           );
                         }}
-                        className="sm:col-span-6 h-8 px-2 rounded-md bg-[#0E1522] border border-white/[0.09] text-xs text-slate-200 focus:outline-none focus:border-[#D4AF37]/60 disabled:opacity-60"
+                        className="sm:col-span-6 h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.09] text-xs text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-60"
                       >
                         {categories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
@@ -407,7 +409,7 @@ export function UploadModal({
                         {item.createdGiftId && (
                           <>
                             <span>·</span>
-                            <span className="text-emerald-400 font-semibold">
+                            <span className="text-[#5EEAD4] font-semibold">
                               {item.createdGiftId}
                             </span>
                           </>
@@ -418,16 +420,15 @@ export function UploadModal({
                       </div>
                     </div>
 
-                    {/* Status / Remove */}
                     <div className="flex items-center justify-end gap-2 shrink-0">
                       {item.status === 'extracting' && (
                         <span className="inline-flex items-center gap-1 text-xs text-slate-400">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
                           <span>تحليل</span>
                         </span>
                       )}
                       {item.status === 'uploading' && (
-                        <span className="inline-flex items-center gap-1 text-xs text-[#D4AF37]">
+                        <span className="inline-flex items-center gap-1 text-xs text-[#2DD4BF]">
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           <span>رفع...</span>
                         </span>
@@ -442,7 +443,7 @@ export function UploadModal({
                         <button
                           type="button"
                           onClick={() => removeItem(item.localId)}
-                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-white/5"
+                          className="p-1.5 rounded-md text-slate-400 hover:text-rose-400 hover:bg-white/5 cursor-pointer"
                           title="إزالة من القائمة"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -456,8 +457,7 @@ export function UploadModal({
           )}
         </div>
 
-        {/* Footer */}
-        <div className="px-6 py-4 bg-[#0A0F1A] border-t border-white/[0.08] flex items-center justify-between gap-3">
+        <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex items-center justify-between gap-3">
           <div className="text-xs text-slate-400">
             {extractingCount > 0
               ? `جاري استخراج معلومات ${extractingCount} ملف...`
@@ -473,7 +473,7 @@ export function UploadModal({
               type="button"
               disabled={isUploading}
               onClick={handleClose}
-              className="h-10 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 transition-colors disabled:opacity-40 whitespace-nowrap"
+              className="h-10 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 transition-colors disabled:opacity-40 whitespace-nowrap cursor-pointer"
             >
               {doneCount > 0 && readyCount === 0 ? 'إغلاق' : 'إلغاء'}
             </button>
@@ -483,7 +483,7 @@ export function UploadModal({
                 type="button"
                 disabled={isUploading || extractingCount > 0}
                 onClick={handleUploadAll}
-                className="h-10 px-5 rounded-lg bg-[#D4AF37] hover:bg-[#E5C453] text-[#080A0F] font-bold text-xs inline-flex items-center gap-2 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                className="h-10 px-5 rounded-lg accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center gap-2 transition-all disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
                 {isUploading ? (
                   <>

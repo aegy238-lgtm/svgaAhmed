@@ -33,17 +33,57 @@ interface StoredLibrary {
 }
 
 const DEFAULT_CATEGORIES: Omit<Category, 'createdAt'>[] = [
-  {id: 'animated-gifts', name: 'الهدايا المتحركة', isDefault: true},
-  {id: 'cars', name: 'السيارات', isDefault: true},
-  {id: 'entry-effects', name: 'تأثيرات الدخول', isDefault: true},
-  {id: 'avatar-frames', name: 'إطارات الصور', isDefault: true},
-  {id: 'vip-badges', name: 'شارات VIP', isDefault: true},
-  {id: 'level-badges', name: 'شارات المستويات', isDefault: true},
-  {id: 'chat-bubbles', name: 'فقاعات المحادثة', isDefault: true},
-  {id: 'profile-effects', name: 'تأثيرات الصفحة الشخصية', isDefault: true},
-  {id: 'name-frames', name: 'إطارات الأسماء', isDefault: true},
-  {id: 'other-gifts', name: 'هدايا أخرى', isDefault: true},
+  {id: 'animated-gifts', name: 'الهدايا المتحركة', nameEn: 'Animated Gifts', isDefault: true},
+  {id: 'cars', name: 'السيارات', nameEn: 'Cars', isDefault: true},
+  {id: 'entry-effects', name: 'تأثيرات الدخول', nameEn: 'Entry Effects', isDefault: true},
+  {id: 'avatar-frames', name: 'إطارات الصور', nameEn: 'Avatar Frames', isDefault: true},
+  {id: 'vip-badges', name: 'شارات VIP', nameEn: 'VIP Badges', isDefault: true},
+  {id: 'level-badges', name: 'شارات المستويات', nameEn: 'Level Badges', isDefault: true},
+  {id: 'chat-bubbles', name: 'فقاعات المحادثة', nameEn: 'Chat Bubbles', isDefault: true},
+  {id: 'profile-effects', name: 'تأثيرات الصفحة الشخصية', nameEn: 'Profile Effects', isDefault: true},
+  {id: 'name-frames', name: 'إطارات الأسماء', nameEn: 'Name Frames', isDefault: true},
+  {id: 'other-gifts', name: 'هدايا أخرى', nameEn: 'More', isDefault: true},
 ];
+
+/**
+ * Determines whether the incoming request is running on the private Development project.
+ * Returns FALSE on production builds and on shared/published AI Studio URLs (ais-pre-*).
+ */
+function isDevEnvironment(req: express.Request): boolean {
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.FORCE_PUBLISHED_MODE === 'true') return false;
+
+  const rawHost = String(
+    req.headers['x-forwarded-host'] || req.headers.host || '',
+  ).toLowerCase();
+  const origin = String(req.headers.origin || '').toLowerCase();
+  const referer = String(req.headers.referer || '').toLowerCase();
+
+  // Block shared/published preview URLs (ais-pre-*)
+  if (
+    rawHost.includes('ais-pre-') ||
+    origin.includes('ais-pre-') ||
+    referer.includes('ais-pre-')
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+function requireDevMode(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+) {
+  if (!isDevEnvironment(req)) {
+    res.status(403).json({
+      error: 'لوحة التحكم متاحة فقط داخل مشروع التطوير وغير متاحة في النسخة المنشورة',
+    });
+    return;
+  }
+  next();
+}
 
 function ensureDirectories() {
   for (const dir of [
@@ -78,12 +118,15 @@ function atomicWriteJson(filePath: string, data: unknown) {
 
 function readManifest(): MergedGiftEntry[] {
   try {
-    if (!fs.existsSync(PUBLIC_MANIFEST_PATH)) {
+    const target = fs.existsSync(PUBLIC_MANIFEST_PATH)
+      ? PUBLIC_MANIFEST_PATH
+      : SRC_MANIFEST_PATH;
+    if (!fs.existsSync(target)) {
       atomicWriteJson(PUBLIC_MANIFEST_PATH, []);
       atomicWriteJson(SRC_MANIFEST_PATH, []);
       return [];
     }
-    const raw = fs.readFileSync(PUBLIC_MANIFEST_PATH, 'utf8');
+    const raw = fs.readFileSync(target, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -98,6 +141,8 @@ function writeManifest(entries: MergedGiftEntry[]) {
 
 function readLibrary(): StoredLibrary {
   ensureDirectories();
+  const defaultEnMap = new Map(DEFAULT_CATEGORIES.map((c) => [c.id, c.nameEn]));
+
   if (!fs.existsSync(DB_PATH)) {
     const now = new Date().toISOString();
     const initial: StoredLibrary = {
@@ -115,11 +160,16 @@ function readLibrary(): StoredLibrary {
     const now = new Date().toISOString();
     const categories =
       Array.isArray(parsed.categories) && parsed.categories.length > 0
-        ? parsed.categories
+        ? parsed.categories.map((c) => ({
+            ...c,
+            nameEn: c.nameEn || defaultEnMap.get(c.id) || c.name,
+          }))
         : DEFAULT_CATEGORIES.map((c) => ({...c, createdAt: now}));
     const gifts = Array.isArray(parsed.gifts) ? parsed.gifts : [];
     const nextSequence =
-      typeof parsed.nextSequence === 'number' && Number.isFinite(parsed.nextSequence) && parsed.nextSequence >= 1
+      typeof parsed.nextSequence === 'number' &&
+      Number.isFinite(parsed.nextSequence) &&
+      parsed.nextSequence >= 1
         ? Math.floor(parsed.nextSequence)
         : 1;
     return {nextSequence, categories, gifts};
@@ -161,7 +211,6 @@ function isValidMp4File(filePath: string): boolean {
     const bytesRead = fs.readSync(fd, header, 0, 64, 0);
     fs.closeSync(fd);
     if (bytesRead < 12) return false;
-    // Standard ISO BMFF / MP4 signature contains 'ftyp' at bytes 4..8 (or within first 32 bytes)
     if (header.subarray(4, 8).toString('ascii') === 'ftyp') return true;
     return header.subarray(0, Math.min(bytesRead, 32)).includes(Buffer.from('ftyp', 'ascii'));
   } catch {
@@ -176,11 +225,9 @@ function isValidImageFile(filePath: string): boolean {
     const bytesRead = fs.readSync(fd, header, 0, 16, 0);
     fs.closeSync(fd);
     if (bytesRead < 4) return false;
-    // JPEG: FF D8 FF
     if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return true;
-    // PNG: 89 50 4E 47
-    if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) return true;
-    // WEBP: RIFF....WEBP
+    if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47)
+      return true;
     if (
       bytesRead >= 12 &&
       header.subarray(0, 4).toString('ascii') === 'RIFF' &&
@@ -228,13 +275,13 @@ function safeUnlink(filePath: string | null | undefined) {
   }
 }
 
-function buildLibraryResponse() {
+function buildLibraryResponse(isDevMode: boolean) {
   const lib = readLibrary();
   const manifest = readManifest();
   const manifestById = new Map(manifest.map((entry) => [entry.id, entry]));
 
   let dirty = false;
-  const gifts = lib.gifts.map((gift) => {
+  let gifts = lib.gifts.map((gift) => {
     const manifestEntry = manifestById.get(gift.id);
     const expectedMergedPath = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
     const actuallyMerged = Boolean(manifestEntry && fs.existsSync(expectedMergedPath));
@@ -246,25 +293,57 @@ function buildLibraryResponse() {
         ...gift,
         merged: actuallyMerged,
         mergedFilePath,
-        mergedAt: actuallyMerged ? gift.mergedAt ?? manifestEntry?.mergedAt ?? new Date().toISOString() : null,
+        mergedAt: actuallyMerged
+          ? gift.mergedAt ?? manifestEntry?.mergedAt ?? new Date().toISOString()
+          : null,
       };
     }
     return gift;
   });
 
-  if (dirty) {
+  if (dirty && isDevMode) {
     lib.gifts = gifts;
     saveLibrary(lib);
+  }
+
+  // In published mode, if storage/library.json is empty but merged manifest has gifts,
+  // hydrate public showcase directly from public/gifts-manifest.json so published builds always display merged gifts!
+  if (!isDevMode && gifts.length === 0 && manifest.length > 0) {
+    gifts = manifest.map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      categoryId: entry.categoryId || 'animated-gifts',
+      format: 'mp4',
+      size: entry.size || 0,
+      duration: entry.duration || 0,
+      featured: Boolean(entry.featured),
+      videoFileName: `${entry.id}.mp4`,
+      thumbnailFileName: null,
+      videoUrl: entry.file,
+      thumbnailUrl: null,
+      createdAt: entry.mergedAt || new Date().toISOString(),
+      updatedAt: entry.mergedAt || new Date().toISOString(),
+      merged: true,
+      mergedAt: entry.mergedAt || new Date().toISOString(),
+      mergedFilePath: entry.file,
+    }));
+  } else if (!isDevMode) {
+    // In published showcase, serve merged video URL when merged for direct static CDN/public access
+    gifts = gifts.map((g) => ({
+      ...g,
+      videoUrl: g.merged && g.mergedFilePath ? g.mergedFilePath : g.videoUrl,
+    }));
   }
 
   const totalSizeBytes = gifts.reduce((acc, g) => acc + (g.size || 0), 0);
   const mergedGifts = gifts.filter((g) => g.merged).length;
 
   return {
+    isDevMode,
     nextSequence: lib.nextSequence,
     categories: lib.categories,
     gifts,
-    manifest,
+    manifest: isDevMode ? manifest : [],
     stats: {
       totalGifts: gifts.length,
       mergedGifts,
@@ -274,7 +353,10 @@ function buildLibraryResponse() {
   };
 }
 
-function mergeGiftRecord(gift: Gift, manifest: MergedGiftEntry[]): {
+function mergeGiftRecord(
+  gift: Gift,
+  manifest: MergedGiftEntry[],
+): {
   status: 'merged' | 'duplicate' | 'missing_source';
   entry?: MergedGiftEntry;
 } {
@@ -300,6 +382,7 @@ function mergeGiftRecord(gift: Gift, manifest: MergedGiftEntry[]): {
     categoryId: gift.categoryId,
     size: gift.size,
     duration: gift.duration,
+    featured: Boolean(gift.featured),
     mergedAt: now,
   };
 
@@ -320,7 +403,7 @@ async function startServer() {
   const upload = multer({
     dest: TMP_UPLOAD_DIR,
     limits: {
-      fileSize: 150 * 1024 * 1024, // 150 MB max per video
+      fileSize: 150 * 1024 * 1024,
       files: 2,
     },
   });
@@ -418,13 +501,14 @@ async function startServer() {
     res.sendFile(filePath);
   });
 
-  // GET full library
-  app.get('/api/library', (_req, res) => {
-    res.json(buildLibraryResponse());
+  // GET full library (works in both Dev & Published, sets isDevMode accurately)
+  app.get('/api/library', (req, res) => {
+    const isDev = isDevEnvironment(req);
+    res.json(buildLibraryResponse(isDev));
   });
 
-  // GET project manifest
-  app.get('/api/manifest', (_req, res) => {
+  // DEV-ONLY ROUTES BELOW
+  app.get('/api/manifest', requireDevMode, (_req, res) => {
     res.json({
       filePath: 'public/gifts-manifest.json',
       codePath: 'src/data/gifts.json',
@@ -433,9 +517,9 @@ async function startServer() {
     });
   });
 
-  // POST upload single MP4 + optional thumbnail (frontend loops for multi-file batch uploads with live progress)
   app.post(
     '/api/gifts/upload',
+    requireDevMode,
     upload.fields([
       {name: 'video', maxCount: 1},
       {name: 'thumbnail', maxCount: 1},
@@ -474,10 +558,12 @@ async function startServer() {
         const manifest = readManifest();
         const id = allocateNextGiftId(lib, manifest);
 
-        const defaultName = path.basename(videoFile.originalname, path.extname(videoFile.originalname)) || id;
+        const defaultName =
+          path.basename(videoFile.originalname, path.extname(videoFile.originalname)) || id;
         const name = sanitizeDisplayName(req.body?.name, defaultName);
 
-        const requestedCategoryId = typeof req.body?.categoryId === 'string' ? req.body.categoryId : '';
+        const requestedCategoryId =
+          typeof req.body?.categoryId === 'string' ? req.body.categoryId : '';
         const categoryExists = lib.categories.some((c) => c.id === requestedCategoryId);
         const categoryId = categoryExists
           ? requestedCategoryId
@@ -491,8 +577,13 @@ async function startServer() {
 
         const parsedWidth = Number(req.body?.width);
         const parsedHeight = Number(req.body?.height);
-        const width = Number.isFinite(parsedWidth) && parsedWidth > 0 ? Math.round(parsedWidth) : undefined;
-        const height = Number.isFinite(parsedHeight) && parsedHeight > 0 ? Math.round(parsedHeight) : undefined;
+        const width =
+          Number.isFinite(parsedWidth) && parsedWidth > 0 ? Math.round(parsedWidth) : undefined;
+        const height =
+          Number.isFinite(parsedHeight) && parsedHeight > 0 ? Math.round(parsedHeight) : undefined;
+
+        const featured =
+          req.body?.featured === 'true' || req.body?.featured === true;
 
         const videoFileName = `${id}.mp4`;
         const destVideoPath = resolveSafePath(UPLOADS_DIR, videoFileName);
@@ -519,6 +610,7 @@ async function startServer() {
           duration,
           width,
           height,
+          featured,
           videoFileName,
           thumbnailFileName,
           videoUrl: `/api/media/videos/${videoFileName}`,
@@ -545,8 +637,7 @@ async function startServer() {
     },
   );
 
-  // PATCH edit gift metadata
-  app.patch('/api/gifts/:id', (req, res) => {
+  app.patch('/api/gifts/:id', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف الهدية غير صالح'});
@@ -573,10 +664,13 @@ async function startServer() {
       gift.categoryId = req.body.categoryId;
     }
 
+    if (typeof req.body?.featured === 'boolean') {
+      gift.featured = req.body.featured;
+    }
+
     gift.updatedAt = new Date().toISOString();
     saveLibrary(lib);
 
-    // Keep merged project manifest in sync if already merged
     if (gift.merged) {
       const manifest = readManifest();
       const idx = manifest.findIndex((m) => m.id === gift.id);
@@ -585,6 +679,7 @@ async function startServer() {
           ...manifest[idx],
           name: gift.name,
           categoryId: gift.categoryId,
+          featured: Boolean(gift.featured),
         };
         writeManifest(manifest);
       }
@@ -593,8 +688,7 @@ async function startServer() {
     res.json({message: 'تم تحديث بيانات الهدية بنجاح', gift});
   });
 
-  // DELETE gift (removes uploaded file, thumbnail, and merged copy if present)
-  app.delete('/api/gifts/:id', (req, res) => {
+  app.delete('/api/gifts/:id', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف الهدية غير صالح'});
@@ -631,8 +725,7 @@ async function startServer() {
     res.json({message: `تم حذف الهدية ${removed.id} بنجاح`});
   });
 
-  // POST MERGE SINGLE GIFT TO CODE
-  app.post('/api/gifts/:id/merge', (req, res) => {
+  app.post('/api/gifts/:id/merge', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف الهدية غير صالح'});
@@ -675,8 +768,7 @@ async function startServer() {
     });
   });
 
-  // DELETE UNMERGE SINGLE GIFT FROM CODE (keeps gift in library)
-  app.delete('/api/gifts/:id/merge', (req, res) => {
+  app.delete('/api/gifts/:id/merge', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف الهدية غير صالح'});
@@ -711,16 +803,27 @@ async function startServer() {
     });
   });
 
-  // POST MERGE ALL GIFTS TO CODE
-  app.post('/api/gifts/merge-all', (_req, res) => {
+  app.post('/api/gifts/merge-all', requireDevMode, (req, res) => {
     const lib = readLibrary();
     const manifest = readManifest();
+
+    const requestedIds = Array.isArray(req.body?.ids)
+      ? new Set(
+          req.body.ids.filter(
+            (x: unknown): x is string => typeof x === 'string' && GIFT_ID_REGEX.test(x),
+          ),
+        )
+      : null;
+
+    const targetGifts = requestedIds
+      ? lib.gifts.filter((g) => requestedIds.has(g.id))
+      : lib.gifts;
 
     let mergedCount = 0;
     let skippedCount = 0;
     let failedCount = 0;
 
-    for (const gift of lib.gifts) {
+    for (const gift of targetGifts) {
       const result = mergeGiftRecord(gift, manifest);
       if (result.status === 'merged') {
         mergedCount += 1;
@@ -741,7 +844,7 @@ async function startServer() {
         mergedCount > 0
           ? `تم دمج ${mergedCount} هدية جديدة في الكود بنجاح` +
             (skippedCount > 0 ? ` (وتخطي ${skippedCount} مدمجة مسبقاً لمنع التكرار)` : '')
-          : 'جميع الهدايا مدمجة بالفعل في المشروع ولا توجد هدايا جديدة للدمج',
+          : 'جميع الهدايا المحددة مدمجة بالفعل في المشروع',
       mergedCount,
       skippedCount,
       failedCount,
@@ -749,8 +852,8 @@ async function startServer() {
     });
   });
 
-  // CATEGORIES CRUD
-  app.post('/api/categories', (req, res) => {
+  // CATEGORIES CRUD (DEV ONLY)
+  app.post('/api/categories', requireDevMode, (req, res) => {
     const name = sanitizeDisplayName(req.body?.name, '');
     if (!name) {
       res.status(400).json({error: 'يرجى كتابة اسم التصنيف'});
@@ -764,9 +867,11 @@ async function startServer() {
     }
 
     const existingIds = new Set(lib.categories.map((c) => c.id));
+    const nameEn = sanitizeDisplayName(req.body?.nameEn, name);
     const category: Category = {
       id: createCategorySlug(name, existingIds),
       name,
+      nameEn,
       isDefault: false,
       createdAt: new Date().toISOString(),
     };
@@ -776,7 +881,7 @@ async function startServer() {
     res.status(201).json({message: `تم إنشاء التصنيف "${name}"`, category});
   });
 
-  app.patch('/api/categories/:id', (req, res) => {
+  app.patch('/api/categories/:id', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!SAFE_CATEGORY_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف التصنيف غير صالح'});
@@ -802,11 +907,14 @@ async function startServer() {
     }
 
     category.name = name;
+    if (typeof req.body?.nameEn === 'string' && req.body.nameEn.trim()) {
+      category.nameEn = sanitizeDisplayName(req.body.nameEn, name);
+    }
     saveLibrary(lib);
     res.json({message: 'تم تعديل اسم التصنيف بنجاح', category});
   });
 
-  app.delete('/api/categories/:id', (req, res) => {
+  app.delete('/api/categories/:id', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!SAFE_CATEGORY_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف التصنيف غير صالح'});
@@ -846,9 +954,9 @@ async function startServer() {
     });
   });
 
-  // BACKUP EXPORT
-  app.get('/api/backup/export', (_req, res) => {
-    const state = buildLibraryResponse();
+  // BACKUP EXPORT / IMPORT (DEV ONLY)
+  app.get('/api/backup/export', requireDevMode, (_req, res) => {
+    const state = buildLibraryResponse(true);
     const payload = {
       app: 'AHMED GIFT LIBRARY',
       schemaVersion: 1,
@@ -864,8 +972,7 @@ async function startServer() {
     res.send(JSON.stringify(payload, null, 2));
   });
 
-  // BACKUP IMPORT
-  app.post('/api/backup/import', (req, res) => {
+  app.post('/api/backup/import', requireDevMode, (req, res) => {
     const body = req.body;
     if (!body || typeof body !== 'object') {
       res.status(400).json({error: 'ملف النسخة الاحتياطية غير صالح'});
@@ -895,8 +1002,10 @@ async function startServer() {
         lib.categories.push({
           id: candidateId,
           name,
+          nameEn: sanitizeDisplayName(rawCat.nameEn, name),
           isDefault: Boolean(rawCat.isDefault),
-          createdAt: typeof rawCat.createdAt === 'string' ? rawCat.createdAt : new Date().toISOString(),
+          createdAt:
+            typeof rawCat.createdAt === 'string' ? rawCat.createdAt : new Date().toISOString(),
         });
         importedCategories += 1;
       }
@@ -916,7 +1025,6 @@ async function startServer() {
         const videoFileName = `${id}.mp4`;
         const videoPath = resolveSafePath(UPLOADS_DIR, videoFileName);
         if (!fs.existsSync(videoPath)) {
-          // Only import gift metadata when its media file exists or allow metadata restore if user keeps uploads folder
           continue;
         }
 
@@ -928,7 +1036,9 @@ async function startServer() {
 
         const stat = fs.statSync(videoPath);
         const duration =
-          typeof rawGift.duration === 'number' && Number.isFinite(rawGift.duration) && rawGift.duration >= 0
+          typeof rawGift.duration === 'number' &&
+          Number.isFinite(rawGift.duration) &&
+          rawGift.duration >= 0
             ? Number(rawGift.duration.toFixed(2))
             : 0;
 
@@ -940,6 +1050,7 @@ async function startServer() {
           format: 'mp4',
           size: stat.size,
           duration,
+          featured: Boolean(rawGift.featured),
           width: typeof rawGift.width === 'number' ? rawGift.width : undefined,
           height: typeof rawGift.height === 'number' ? rawGift.height : undefined,
           videoFileName,
@@ -967,7 +1078,8 @@ async function startServer() {
 
     saveLibrary(lib);
     res.json({
-      message: `تم الاستيراد: ${importedCategories} تصنيف و ${importedGifts} هدية` +
+      message:
+        `تم الاستيراد: ${importedCategories} تصنيف و ${importedGifts} هدية` +
         (skippedDuplicates > 0 ? ` (تم تخطي ${skippedDuplicates} مكرر)` : ''),
       importedCategories,
       importedGifts,
@@ -975,25 +1087,25 @@ async function startServer() {
     });
   });
 
-  // Multer & global API error handler
-  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (err instanceof multer.MulterError) {
-      if (err.code === 'LIMIT_FILE_SIZE') {
-        res.status(413).json({error: 'حجم الملف يتجاوز الحد المسموح به (150 ميجابايت)'});
+  app.use(
+    (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+      if (err instanceof multer.MulterError) {
+        if (err.code === 'LIMIT_FILE_SIZE') {
+          res.status(413).json({error: 'حجم الملف يتجاوز الحد المسموح به (150 ميجابايت)'});
+          return;
+        }
+        res.status(400).json({error: `خطأ في رفع الملف: ${err.message}`});
         return;
       }
-      res.status(400).json({error: `خطأ في رفع الملف: ${err.message}`});
-      return;
-    }
-    if (err) {
-      console.error('Server error:', err);
-      res.status(500).json({error: 'حدث خطأ داخلي في الخادم'});
-      return;
-    }
-    next();
-  });
+      if (err) {
+        console.error('Server error:', err);
+        res.status(500).json({error: 'حدث خطأ داخلي في الخادم'});
+        return;
+      }
+      next();
+    },
+  );
 
-  // Vite middleware for dev, static dist for prod
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({

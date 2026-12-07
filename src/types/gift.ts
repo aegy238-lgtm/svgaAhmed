@@ -1,6 +1,9 @@
+export type AppLanguage = 'ar' | 'en';
+
 export interface Category {
   id: string;
   name: string;
+  nameEn?: string;
   isDefault?: boolean;
   createdAt: string;
 }
@@ -14,6 +17,7 @@ export interface Gift {
   duration: number;
   width?: number;
   height?: number;
+  featured?: boolean;
   videoFileName: string;
   thumbnailFileName: string | null;
   videoUrl: string;
@@ -33,10 +37,12 @@ export interface MergedGiftEntry {
   categoryId?: string;
   size?: number;
   duration?: number;
+  featured?: boolean;
   mergedAt?: string;
 }
 
 export interface LibraryData {
+  isDevMode: boolean;
   nextSequence: number;
   categories: Category[];
   gifts: Gift[];

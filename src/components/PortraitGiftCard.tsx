@@ -1,0 +1,170 @@
+import {Check, Film, Play} from 'lucide-react';
+import {useState} from 'react';
+import type {AppLanguage, Gift} from '../types/gift';
+
+interface PortraitGiftCardProps {
+  gift: Gift;
+  categoryName: string;
+  lang: AppLanguage;
+  inBox: boolean;
+  onOpenPreview: (gift: Gift) => void;
+  onToggleBox: (gift: Gift) => void;
+  compact?: boolean;
+}
+
+export function PortraitGiftCard({
+  gift,
+  categoryName,
+  lang,
+  inBox,
+  onOpenPreview,
+  onToggleBox,
+  compact = false,
+}: PortraitGiftCardProps) {
+  const isAr = lang === 'ar';
+  const [hovered, setHovered] = useState(false);
+  const [thumbFailed, setThumbFailed] = useState(false);
+
+  const durationText =
+    gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
+
+  return (
+    <article
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
+        inBox
+          ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
+          : 'border-white/[0.08] hover:border-[#2DD4BF]/40'
+      } ${compact ? 'w-[188px] sm:w-[205px] shrink-0' : 'w-full'}`}
+    >
+      {/* Tall Vertical 9:14 Media Viewport matching reference video */}
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => onOpenPreview(gift)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenPreview(gift);
+          }
+        }}
+        aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
+        className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
+      >
+        {/* Thumbnail Image (Default for maximum performance) */}
+        {gift.thumbnailUrl && !thumbFailed ? (
+          <img
+            src={gift.thumbnailUrl}
+            alt={gift.name}
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setThumbFailed(true)}
+            className={`w-full h-full object-cover transition-opacity duration-200 ${
+              hovered ? 'opacity-0' : 'opacity-100'
+            }`}
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">
+            <div className="w-11 h-11 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-2.5">
+              <Play className="w-4 h-4 fill-current mr-0.5" />
+            </div>
+            <Film className="w-4 h-4 text-slate-600 mb-1" />
+            <span className="font-code text-[10px] text-slate-400" dir="ltr">
+              {gift.id}
+            </span>
+          </div>
+        )}
+
+        {/* Lazy Single-Card Video on Hover (never plays all videos at once) */}
+        {hovered && (
+          <video
+            src={gift.videoUrl}
+            autoPlay
+            muted
+            loop
+            playsInline
+            preload="metadata"
+            className="absolute inset-0 w-full h-full object-cover bg-[#04070D]"
+          />
+        )}
+
+        {/* Subtle Top Header Brand Watermark inside Card Frame */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-14 bg-gradient-to-b from-black/70 to-transparent px-3 pt-2.5 flex items-start justify-between">
+          <span className="font-code text-[9px] tracking-[0.14em] text-white/60 uppercase">
+            AHMED EFFECTS
+          </span>
+        </div>
+
+        {/* Center Play Circle Affordance matching 00:01–00:04 */}
+        <div
+          className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ${
+            hovered ? 'opacity-100' : 'opacity-0'
+          }`}
+        >
+          <span className="w-11 h-11 rounded-full bg-[#2DD4BF]/90 text-[#04120F] flex items-center justify-center shadow-[0_0_25px_rgba(45,212,191,0.5)]">
+            <Play className="w-4 h-4 fill-current mr-0.5" />
+          </span>
+        </div>
+
+        {/* Bottom subtle fade into card body */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#0A101B] to-transparent" />
+      </div>
+
+      {/* Card Metadata & Action Button matching 00:02–00:07 */}
+      <div className="p-3.5 pt-2.5 flex flex-col flex-1 gap-2">
+        <div className="min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="font-code text-xs font-bold text-white tracking-wide truncate"
+              dir="ltr"
+            >
+              {gift.id}
+            </span>
+            <span className="font-code text-[10px] uppercase text-slate-500 shrink-0">
+              {gift.format}
+            </span>
+          </div>
+
+          <p
+            className="text-xs text-slate-300 truncate mt-0.5"
+            title={gift.name}
+          >
+            {gift.name}
+          </p>
+
+          <p className="text-[11px] text-slate-500 truncate mt-0.5">
+            {categoryName}
+          </p>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1">
+          <span>{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
+          <span className="font-code text-slate-200 tabular-nums" dir="ltr">
+            {durationText}
+          </span>
+        </div>
+
+        {/* Action Button matching Request -> Added ✓ */}
+        <button
+          type="button"
+          onClick={() => onToggleBox(gift)}
+          className={`mt-auto w-full h-9 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all duration-150 cursor-pointer whitespace-nowrap ${
+            inBox
+              ? 'bg-[#2DD4BF]/15 border border-[#2DD4BF]/50 text-[#5EEAD4] hover:bg-[#2DD4BF]/22'
+              : 'bg-[#101829] hover:bg-[#162238] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-slate-200 hover:text-white'
+          }`}
+        >
+          {inBox ? (
+            <>
+              <span>{isAr ? 'في الصندوق' : 'Added'}</span>
+              <Check className="w-3.5 h-3.5" />
+            </>
+          ) : (
+            <span>{isAr ? 'إضافة للصندوق' : 'Add to Box'}</span>
+          )}
+        </button>
+      </div>
+    </article>
+  );
+}

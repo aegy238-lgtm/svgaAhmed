@@ -6,7 +6,7 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
     const message =
       typeof data?.error === 'string'
         ? data.error
-        : `فشل الطلب برمز ${res.status}`;
+        : `Request failed with status ${res.status}`;
     throw new Error(message);
   }
   return data as T;
@@ -24,6 +24,7 @@ export async function uploadGiftFile(params: {
   duration: number;
   width?: number;
   height?: number;
+  featured?: boolean;
   thumbnailBlob?: Blob | null;
 }): Promise<{message: string; gift: Gift}> {
   const formData = new FormData();
@@ -34,6 +35,7 @@ export async function uploadGiftFile(params: {
   formData.append('name', params.name);
   formData.append('categoryId', params.categoryId);
   formData.append('duration', String(params.duration || 0));
+  if (params.featured) formData.append('featured', 'true');
   if (params.width) formData.append('width', String(params.width));
   if (params.height) formData.append('height', String(params.height));
 
@@ -46,7 +48,7 @@ export async function uploadGiftFile(params: {
 
 export async function updateGift(
   id: string,
-  payload: {name?: string; categoryId?: string},
+  payload: {name?: string; categoryId?: string; featured?: boolean},
 ): Promise<{message: string; gift: Gift}> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
@@ -85,7 +87,7 @@ export async function unmergeGiftFromCode(id: string): Promise<{
   return parseJsonResponse(res);
 }
 
-export async function mergeAllGiftsToCode(): Promise<{
+export async function mergeAllGiftsToCode(ids?: string[]): Promise<{
   message: string;
   mergedCount: number;
   skippedCount: number;
@@ -94,18 +96,23 @@ export async function mergeAllGiftsToCode(): Promise<{
 }> {
   const res = await fetch('/api/gifts/merge-all', {
     method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(ids ? {ids} : {}),
   });
   return parseJsonResponse(res);
 }
 
-export async function createCategory(name: string): Promise<{
+export async function createCategory(
+  name: string,
+  nameEn?: string,
+): Promise<{
   message: string;
   category: Category;
 }> {
   const res = await fetch('/api/categories', {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name}),
+    body: JSON.stringify({name, nameEn}),
   });
   return parseJsonResponse(res);
 }
@@ -113,11 +120,12 @@ export async function createCategory(name: string): Promise<{
 export async function renameCategory(
   id: string,
   name: string,
+  nameEn?: string,
 ): Promise<{message: string; category: Category}> {
   const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name}),
+    body: JSON.stringify({name, nameEn}),
   });
   return parseJsonResponse(res);
 }

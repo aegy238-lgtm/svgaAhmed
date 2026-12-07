@@ -21,12 +21,12 @@ export function ToastContainer({toasts, onDismiss}: ToastContainerProps) {
         return (
           <div
             key={toast.id}
-            className={`pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-xl border bg-[#0E1420]/95 backdrop-blur-md shadow-2xl transition-all duration-200 ${
+            className={`pointer-events-auto flex items-start gap-3 px-4 py-3.5 rounded-xl border bg-[#0A101B]/95 backdrop-blur-md shadow-2xl transition-all duration-200 ${
               isSuccess
-                ? 'border-emerald-500/30 text-emerald-100'
+                ? 'border-emerald-500/35 text-emerald-100'
                 : isError
                   ? 'border-rose-500/35 text-rose-100'
-                  : 'border-[#D4AF37]/30 text-[#F4F1EA]'
+                  : 'border-[#2DD4BF]/35 text-slate-100'
             }`}
           >
             <div className="mt-0.5 shrink-0">
@@ -35,7 +35,7 @@ export function ToastContainer({toasts, onDismiss}: ToastContainerProps) {
               ) : isError ? (
                 <AlertCircle className="w-5 h-5 text-rose-400" />
               ) : (
-                <Info className="w-5 h-5 text-[#D4AF37]" />
+                <Info className="w-5 h-5 text-[#2DD4BF]" />
               )}
             </div>
             <div className="flex-1 min-w-0">
@@ -49,7 +49,7 @@ export function ToastContainer({toasts, onDismiss}: ToastContainerProps) {
             <button
               type="button"
               onClick={() => onDismiss(toast.id)}
-              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/5 transition-colors shrink-0"
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/5 transition-colors shrink-0 cursor-pointer"
               aria-label="إغلاق الإشعار"
             >
               <X className="w-4 h-4" />

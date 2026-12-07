@@ -1,26 +1,31 @@
 import {
-  Code2,
+  ChevronLeft,
+  ChevronRight,
   Crown,
-  Loader2,
+  Gift as GiftIcon,
+  Globe,
+  LayoutDashboard,
+  Menu,
   Plus,
-  Upload,
+  Search,
+  Sparkles,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useState} from 'react';
-import {CategorySidebar} from './components/CategorySidebar';
 import {ConfirmDeleteModal} from './components/ConfirmDeleteModal';
-import {EditGiftModal} from './components/EditGiftModal';
-import {FilterBar} from './components/FilterBar';
-import {GiftCard} from './components/GiftCard';
-import {GiftPreviewModal} from './components/GiftPreviewModal';
-import {ManagementPanel} from './components/ManagementPanel';
+import {DevDashboard} from './components/DevDashboard';
+import {GiftBoxDrawer} from './components/GiftBoxDrawer';
+import {HeroSection} from './components/HeroSection';
+import {PhoneLightboxModal} from './components/PhoneLightboxModal';
+import {PortraitGiftCard} from './components/PortraitGiftCard';
+import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {UploadModal} from './components/UploadModal';
+import {VisualPicksCarousel} from './components/VisualPicksCarousel';
 import type {
-  DateFilter,
+  AppLanguage,
   DurationFilter,
   Gift,
   LibraryData,
-  MergeStatusFilter,
   SizeFilter,
   SortOption,
   ToastMessage,
@@ -37,34 +42,50 @@ import {
   unmergeGiftFromCode,
   updateGift,
 } from './utils/api';
-import {formatBytes} from './utils/media';
 
-const PAGE_SIZE = 48;
+const ITEMS_PER_PAGE = 24;
+const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
 
 export default function App() {
   const [library, setLibrary] = useState<LibraryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Navigation View
-  const [activeView, setActiveView] = useState<'library' | 'manage' | 'manifest'>('library');
+  // Language & Direction
+  const [lang, setLang] = useState<AppLanguage>('ar');
+  const isAr = lang === 'ar';
+
+  // View State (Dev Dashboard is strictly gated by canShowDashboard)
+  const [activeView, setActiveView] = useState<'showcase' | 'dashboard'>('showcase');
+  const [simulatePublished, setSimulatePublished] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   // Filters & Pagination
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
-  const [formatFilter, setFormatFilter] = useState('all');
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>('all');
   const [durationFilter, setDurationFilter] = useState<DurationFilter>('all');
-  const [dateFilter, setDateFilter] = useState<DateFilter>('all');
-  const [mergeStatusFilter, setMergeStatusFilter] = useState<MergeStatusFilter>('all');
   const [sortBy, setSortBy] = useState<SortOption>('newest');
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [currentPage, setCurrentPage] = useState(1);
 
-  // Modals & Busy States
+  // Gift Box (صندوق الهدايا) persistent selection
+  const [boxIds, setBoxIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(GIFT_BOX_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  const [giftBoxOpen, setGiftBoxOpen] = useState(false);
+
+  // Phone Lightbox Carousel State
+  const [lightboxList, setLightboxList] = useState<Gift[]>([]);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  // Dev-Only Modals & Actions State
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [previewGiftId, setPreviewGiftId] = useState<string | null>(null);
-  const [editGift, setEditGift] = useState<Gift | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Gift | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
   const [mergingIds, setMergingIds] = useState<Set<string>>(new Set());
@@ -73,13 +94,47 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  // Double-layer Dev-Only Gate:
+  // 1) Vite static build check (import.meta.env.DEV is statically false in production builds)
+  // 2) Hostname check blocking AI Studio shared/published URLs (ais-pre-*)
+  // 3) Server-verified library.isDevMode flag
+  const isPublishedHost =
+    typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('ais-pre-');
+  const isTrueDevEnv = Boolean(
+    import.meta.env.DEV && !isPublishedHost && library?.isDevMode,
+  );
+  const canShowDashboard = isTrueDevEnv && !simulatePublished;
+
+  // Keep HTML dir & lang synced
+  useEffect(() => {
+    document.documentElement.lang = lang;
+    document.documentElement.dir = lang === 'ar' ? 'rtl' : 'ltr';
+  }, [lang]);
+
+  // Persist Gift Box IDs
+  useEffect(() => {
+    try {
+      localStorage.setItem(GIFT_BOX_STORAGE_KEY, JSON.stringify(boxIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [boxIds]);
+
+  // If dev mode becomes false, ensure we never stay on dashboard view
+  useEffect(() => {
+    if (!canShowDashboard && activeView === 'dashboard') {
+      setActiveView('showcase');
+    }
+  }, [canShowDashboard, activeView]);
+
   const notify = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       setToasts((prev) => [...prev, {id, type, title, description}]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 4200);
+      }, 3800);
     },
     [],
   );
@@ -94,8 +149,7 @@ export default function App() {
       setLibrary(data);
       setLoadError(null);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'تعذر تحميل المكتبة';
-      setLoadError(msg);
+      setLoadError(err instanceof Error ? err.message : 'تعذر تحميل المكتبة');
     } finally {
       setLoading(false);
     }
@@ -105,20 +159,6 @@ export default function App() {
     refreshLibrary();
   }, [refreshLibrary]);
 
-  // Reset pagination when filters change
-  useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [
-    selectedCategoryId,
-    searchQuery,
-    formatFilter,
-    sizeFilter,
-    durationFilter,
-    dateFilter,
-    mergeStatusFilter,
-    sortBy,
-  ]);
-
   const categories = library?.categories ?? [];
   const gifts = library?.gifts ?? [];
   const manifest = library?.manifest ?? [];
@@ -126,24 +166,36 @@ export default function App() {
   const categoryMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const cat of categories) {
-      map.set(cat.id, cat.name);
+      map.set(cat.id, isAr ? cat.name : cat.nameEn || cat.name);
     }
     return map;
-  }, [categories]);
+  }, [categories, isAr]);
 
-  const previewGift = useMemo(
-    () => (previewGiftId ? gifts.find((g) => g.id === previewGiftId) ?? null : null),
-    [gifts, previewGiftId],
+  const boxIdSet = useMemo(() => new Set(boxIds), [boxIds]);
+
+  const selectedBoxGifts = useMemo(() => {
+    const byId = new Map(gifts.map((g) => [g.id, g]));
+    return boxIds.map((id) => byId.get(id)).filter((g): g is Gift => Boolean(g));
+  }, [gifts, boxIds]);
+
+  const toggleGiftInBox = useCallback(
+    (gift: Gift) => {
+      setBoxIds((prev) => {
+        const exists = prev.includes(gift.id);
+        if (exists) {
+          return prev.filter((id) => id !== gift.id);
+        }
+        return [gift.id, ...prev];
+      });
+    },
+    [],
   );
 
   const filteredGifts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const now = Date.now();
-    const DAY_MS = 86_400_000;
 
     const list = gifts.filter((gift) => {
       if (selectedCategoryId !== 'all' && gift.categoryId !== selectedCategoryId) return false;
-      if (formatFilter !== 'all' && gift.format !== formatFilter) return false;
 
       if (sizeFilter === 'small' && gift.size >= 2 * 1024 * 1024) return false;
       if (sizeFilter === 'medium' && (gift.size < 2 * 1024 * 1024 || gift.size > 10 * 1024 * 1024))
@@ -154,22 +206,11 @@ export default function App() {
       if (durationFilter === 'medium' && (gift.duration <= 5 || gift.duration > 15)) return false;
       if (durationFilter === 'long' && gift.duration <= 15) return false;
 
-      if (dateFilter !== 'all') {
-        const createdMs = new Date(gift.createdAt).getTime();
-        const ageMs = now - createdMs;
-        if (dateFilter === 'today' && ageMs > DAY_MS) return false;
-        if (dateFilter === 'week' && ageMs > 7 * DAY_MS) return false;
-        if (dateFilter === 'month' && ageMs > 30 * DAY_MS) return false;
-      }
-
-      if (mergeStatusFilter === 'merged' && !gift.merged) return false;
-      if (mergeStatusFilter === 'unmerged' && gift.merged) return false;
-
       if (q) {
         const catName = (categoryMap.get(gift.categoryId) || '').toLowerCase();
         const matches =
-          gift.name.toLowerCase().includes(q) ||
           gift.id.toLowerCase().includes(q) ||
+          gift.name.toLowerCase().includes(q) ||
           catName.includes(q);
         if (!matches) return false;
       }
@@ -183,9 +224,9 @@ export default function App() {
         case 'oldest':
           return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
         case 'name_asc':
-          return a.name.localeCompare(b.name, 'ar');
+          return a.name.localeCompare(b.name, isAr ? 'ar' : 'en');
         case 'name_desc':
-          return b.name.localeCompare(a.name, 'ar');
+          return b.name.localeCompare(a.name, isAr ? 'ar' : 'en');
         case 'size_desc':
           return b.size - a.size;
         case 'duration_desc':
@@ -197,44 +238,45 @@ export default function App() {
     });
 
     return sorted;
-  }, [
-    gifts,
-    selectedCategoryId,
-    searchQuery,
-    formatFilter,
-    sizeFilter,
-    durationFilter,
-    dateFilter,
-    mergeStatusFilter,
-    sortBy,
-    categoryMap,
-  ]);
+  }, [gifts, selectedCategoryId, searchQuery, sizeFilter, durationFilter, sortBy, categoryMap, isAr]);
 
-  const hasActiveFilters = Boolean(
-    searchQuery.trim() ||
-      selectedCategoryId !== 'all' ||
-      formatFilter !== 'all' ||
-      sizeFilter !== 'all' ||
-      durationFilter !== 'all' ||
-      dateFilter !== 'all' ||
-      mergeStatusFilter !== 'all',
-  );
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategoryId, searchQuery, sizeFilter, durationFilter, sortBy]);
 
-  const resetFilters = () => {
-    setSearchQuery('');
-    setSelectedCategoryId('all');
-    setFormatFilter('all');
-    setSizeFilter('all');
-    setDurationFilter('all');
-    setDateFilter('all');
-    setMergeStatusFilter('all');
-    setSortBy('newest');
+  const totalPages = Math.max(1, Math.ceil(filteredGifts.length / ITEMS_PER_PAGE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIdx = (safePage - 1) * ITEMS_PER_PAGE;
+  const pageGifts = filteredGifts.slice(startIdx, startIdx + ITEMS_PER_PAGE);
+
+  const openLightboxForGift = (gift: Gift, sourceList?: Gift[]) => {
+    const pool = sourceList && sourceList.length > 0 ? sourceList : filteredGifts.length > 0 ? filteredGifts : gifts;
+    const idx = pool.findIndex((g) => g.id === gift.id);
+    if (idx !== -1) {
+      setLightboxList(pool);
+      setLightboxIndex(idx);
+    } else {
+      setLightboxList([gift]);
+      setLightboxIndex(0);
+    }
   };
 
-  // Handlers
-  const handleAddCategory = async (name: string) => {
+  // Smooth scroll helpers
+  const scrollToSection = (id: string) => {
+    if (activeView !== 'showcase') {
+      setActiveView('showcase');
+      window.setTimeout(() => {
+        document.getElementById(id)?.scrollIntoView({behavior: 'smooth'});
+      }, 60);
+    } else {
+      document.getElementById(id)?.scrollIntoView({behavior: 'smooth'});
+    }
+  };
+
+  // Dev Admin Handlers
+  const handleAddCategory = async (name: string, nameEn?: string) => {
     try {
-      const res = await createCategory(name);
+      const res = await createCategory(name, nameEn);
       await refreshLibrary();
       notify('success', res.message);
     } catch (err) {
@@ -242,9 +284,9 @@ export default function App() {
     }
   };
 
-  const handleRenameCategory = async (id: string, name: string) => {
+  const handleRenameCategory = async (id: string, name: string, nameEn?: string) => {
     try {
-      const res = await renameCategory(id, name);
+      const res = await renameCategory(id, name, nameEn);
       await refreshLibrary();
       notify('success', res.message);
     } catch (err) {
@@ -262,7 +304,10 @@ export default function App() {
     }
   };
 
-  const handleUpdateGift = async (id: string, payload: {name?: string; categoryId?: string}) => {
+  const handleUpdateGift = async (
+    id: string,
+    payload: {name?: string; categoryId?: string; featured?: boolean},
+  ) => {
     try {
       const res = await updateGift(id, payload);
       await refreshLibrary();
@@ -276,8 +321,8 @@ export default function App() {
     setIsDeleting(true);
     try {
       const res = await deleteGift(gift.id);
-      if (previewGiftId === gift.id) setPreviewGiftId(null);
       setDeleteTarget(null);
+      setBoxIds((prev) => prev.filter((id) => id !== gift.id));
       await refreshLibrary();
       notify('success', res.message);
     } catch (err) {
@@ -295,7 +340,7 @@ export default function App() {
       notify(
         'success',
         `تم دمج ${gift.id} داخل الكود بنجاح`,
-        `تم نسخ الفيديو إلى ${res.entry.file} وتحديث gifts-manifest.json`,
+        `تم نسخ الفيديو إلى ${res.entry.file}`,
       );
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'فشل دمج الهدية');
@@ -325,17 +370,13 @@ export default function App() {
     }
   };
 
-  const handleMergeAll = async () => {
+  const handleMergeAll = async (ids?: string[]) => {
     if (isMergingAll) return;
     setIsMergingAll(true);
     try {
-      const res = await mergeAllGiftsToCode();
+      const res = await mergeAllGiftsToCode(ids);
       await refreshLibrary();
-      notify(
-        res.mergedCount > 0 ? 'success' : 'info',
-        res.message,
-        `إجمالي الهدايا المدمجة في المشروع الآن: ${res.manifestCount}`,
-      );
+      notify(res.mergedCount > 0 ? 'success' : 'info', res.message);
     } catch (err) {
       notify('error', err instanceof Error ? err.message : 'تعذر دمج الهدايا');
     } finally {
@@ -354,374 +395,582 @@ export default function App() {
       notify(
         'error',
         'فشل استيراد النسخة الاحتياطية',
-        err instanceof Error ? err.message : 'تأكد من أن الملف بصيغة JSON صالحة',
+        err instanceof Error ? err.message : 'تأكد من صحة ملف JSON',
       );
     }
   };
 
-  const visibleGifts = filteredGifts.slice(0, visibleCount);
-  const unmergedCount = gifts.filter((g) => !g.merged).length;
+  // Pagination numbers array (matching 1, 2, 3 ... N in video 00:05)
+  const paginationPages = useMemo(() => {
+    const pages: (number | 'ellipsis')[] = [];
+    if (totalPages <= 6) {
+      for (let i = 1; i <= totalPages; i += 1) pages.push(i);
+    } else {
+      pages.push(1);
+      if (safePage > 3) pages.push('ellipsis');
+      for (let i = Math.max(2, safePage - 1); i <= Math.min(totalPages - 1, safePage + 1); i += 1) {
+        pages.push(i);
+      }
+      if (safePage < totalPages - 2) pages.push('ellipsis');
+      pages.push(totalPages);
+    }
+    return pages;
+  }, [totalPages, safePage]);
+
+  const activeCategoryLabel =
+    selectedCategoryId === 'all'
+      ? isAr
+        ? 'كل الهدايا'
+        : 'All effects'
+      : categoryMap.get(selectedCategoryId) || (isAr ? 'كل الهدايا' : 'All effects');
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#080A0F] text-[#F4F1EA]">
-      {/* Strict 3-Zone Top Bar */}
-      <header className="sticky top-0 z-30 h-16 bg-[#0B101A]/95 backdrop-blur-md border-b border-white/[0.08] px-4 sm:px-6 flex items-center justify-between gap-8">
-        {/* Zone 1: Brand Wordmark */}
-        <button
-          type="button"
-          onClick={() => setActiveView('library')}
-          className="inline-flex items-center gap-2.5 text-right whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
-        >
-          <span className="w-8 h-8 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#D4AF37] flex items-center justify-center shrink-0">
-            <Crown className="w-4 h-4" />
-          </span>
-          <span className="font-brand text-base sm:text-lg font-extrabold tracking-wide text-[#F4F1EA]">
-            AHMED <span className="text-[#D4AF37]">GIFT LIBRARY</span>
-          </span>
-        </button>
+    <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9]">
+      {/* Top Navigation Bar matching reference video 00:00–00:26 */}
+      <header className="sticky top-0 z-30 h-16 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06] px-4 sm:px-6 flex items-center justify-between gap-6">
+        {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
+        <div className="flex items-center gap-3 shrink-0">
+          {activeView === 'showcase' && (
+            <button
+              type="button"
+              onClick={() => setMobileSidebarOpen(true)}
+              className="lg:hidden p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              aria-label={isAr ? 'فتح التصنيفات' : 'Open categories'}
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveView('showcase');
+              window.scrollTo({top: 0, behavior: 'smooth'});
+            }}
+            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
+          >
+            <span className="w-8 h-8 rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shadow-[0_0_20px_rgba(45,212,191,0.3)] shrink-0">
+              <Crown className="w-4 h-4 stroke-[2.4]" />
+            </span>
+            <span className="font-brand text-base sm:text-lg font-extrabold tracking-wide text-white">
+              AHMED <span className="text-[#2DD4BF]">EFFECTS</span>
+            </span>
+          </button>
+        </div>
 
         {/* Zone 2: Clean Single-Line Nav Links */}
-        <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+        <nav className="hidden md:flex items-center gap-7 text-xs sm:text-[13px] font-medium text-slate-300">
           <button
             type="button"
-            onClick={() => setActiveView('library')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeView === 'library'
-                ? 'border-[#D4AF37] text-[#F4F1EA]'
-                : 'border-transparent text-slate-400 hover:text-white'
-            }`}
+            onClick={() => scrollToSection('visual-picks')}
+            className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            المكتبة
+            {isAr ? 'المختارات المميزة' : 'Visual picks'}
           </button>
           <button
             type="button"
-            onClick={() => setActiveView('manage')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeView === 'manage'
-                ? 'border-[#D4AF37] text-[#F4F1EA]'
-                : 'border-transparent text-slate-400 hover:text-white'
-            }`}
+            onClick={() => scrollToSection('gallery')}
+            className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            لوحة الإدارة
+            {isAr ? 'المعرض' : 'Gallery'}
           </button>
-          <button
-            type="button"
-            onClick={() => setActiveView('manifest')}
-            className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeView === 'manifest'
-                ? 'border-[#D4AF37] text-[#F4F1EA]'
-                : 'border-transparent text-slate-400 hover:text-white'
-            }`}
-          >
-            ملف الكود JSON
-          </button>
+
+          {/* DEV-ONLY DASHBOARD NAV LINK — completely absent in published builds */}
+          {canShowDashboard && (
+            <button
+              type="button"
+              onClick={() =>
+                setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+              }
+              className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeView === 'dashboard'
+                  ? 'text-[#2DD4BF] font-bold'
+                  : 'text-[#5EEAD4]/85 hover:text-[#5EEAD4]'
+              }`}
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
+            </button>
+          )}
         </nav>
 
-        {/* Zone 3: Single Primary Action CTA */}
-        <button
-          type="button"
-          onClick={() => setUploadOpen(true)}
-          className="h-10 px-4 sm:px-5 rounded-lg bg-[#D4AF37] hover:bg-[#E5C453] text-[#080A0F] font-brand text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 stroke-[2.5]" />
-          <span>ADD NEW GIFT</span>
-        </button>
+        {/* Zone 3: Language Toggle + Gift Box Trigger (matching top-right EN + Bag in 00:08) */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {canShowDashboard && (
+            <button
+              type="button"
+              onClick={() =>
+                setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+              }
+              className="md:hidden h-9 px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>{isAr ? 'تحكم' : 'Dev'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+            className="h-9 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            title={isAr ? 'Switch to English' : 'التبديل للعربية'}
+          >
+            <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span className="font-code">{isAr ? 'EN' : 'AR'}</span>
+          </button>
+
+          {/* Gift Box Icon Button (صندوق الهدايا) */}
+          <button
+            type="button"
+            onClick={() => setGiftBoxOpen(true)}
+            className="relative h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-[#2DD4BF]/15 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-white inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+            aria-label={isAr ? 'فتح صندوق الهدايا' : 'Open Gift Box'}
+          >
+            <GiftIcon className="w-4 h-4 text-[#2DD4BF]" />
+            <span className="hidden sm:inline text-xs font-semibold">
+              {isAr ? 'صندوق الهدايا' : 'Gift Box'}
+            </span>
+            {selectedBoxGifts.length > 0 && (
+              <span className="font-code text-[11px] font-bold px-1.5 py-0.5 rounded-md accent-gradient-bg text-[#04120F] tabular-nums leading-none">
+                {selectedBoxGifts.length}
+              </span>
+            )}
+          </button>
+        </div>
       </header>
 
-      {/* Mobile Compact Navigation Bar */}
-      <div className="md:hidden border-b border-white/[0.07] bg-[#0B101A] px-4 py-2 flex items-center gap-4 text-xs font-medium overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => setActiveView('library')}
-          className={`whitespace-nowrap shrink-0 py-1 ${
-            activeView === 'library' ? 'text-[#D4AF37] font-bold' : 'text-slate-400'
-          }`}
-        >
-          المكتبة
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView('manage')}
-          className={`whitespace-nowrap shrink-0 py-1 ${
-            activeView === 'manage' ? 'text-[#D4AF37] font-bold' : 'text-slate-400'
-          }`}
-        >
-          لوحة الإدارة
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView('manifest')}
-          className={`whitespace-nowrap shrink-0 py-1 ${
-            activeView === 'manifest' ? 'text-[#D4AF37] font-bold' : 'text-slate-400'
-          }`}
-        >
-          ملف الكود JSON
-        </button>
-      </div>
-
-      {/* Main Workspace Layout */}
-      <div className="flex-1 flex min-w-0">
-        {activeView === 'library' && (
-          <CategorySidebar
-            categories={categories}
+      {/* Main Content */}
+      {loading ? (
+        <div className="flex-1 flex items-center justify-center p-10">
+          <div className="space-y-4 w-full max-w-5xl">
+            <div className="h-64 rounded-2xl bg-[#0A101B] animate-pulse" />
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
+              {Array.from({length: 6}).map((_, i) => (
+                <div
+                  key={i}
+                  className="aspect-[9/14] rounded-xl bg-[#0A101B] animate-pulse"
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      ) : loadError ? (
+        <div className="flex-1 flex items-center justify-center p-8">
+          <div className="max-w-md w-full rounded-2xl border border-rose-500/30 bg-rose-500/10 p-8 text-center space-y-3">
+            <p className="text-sm font-bold text-rose-200">{loadError}</p>
+            <button
+              type="button"
+              onClick={refreshLibrary}
+              className="h-9 px-5 rounded-lg accent-gradient-bg text-[#04120F] text-xs font-bold cursor-pointer"
+            >
+              {isAr ? 'إعادة المحاولة' : 'Retry'}
+            </button>
+          </div>
+        </div>
+      ) : activeView === 'dashboard' && canShowDashboard ? (
+        <main className="flex-1">
+          <DevDashboard
+            lang={lang}
             gifts={gifts}
-            selectedCategoryId={selectedCategoryId}
-            onSelectCategory={setSelectedCategoryId}
+            categories={categories}
+            manifest={manifest}
+            mergingIds={mergingIds}
+            isMergingAll={isMergingAll}
+            onBackToShowcase={() => setActiveView('showcase')}
+            onPreviewPublishedMode={() => {
+              setSimulatePublished(true);
+              setActiveView('showcase');
+              notify(
+                'info',
+                isAr
+                  ? 'أنت الآن تعاين النسخة المنشورة (بدون لوحة التحكم)'
+                  : 'Previewing published visitor view (Dashboard hidden)',
+              );
+            }}
+            onOpenUpload={() => setUploadOpen(true)}
+            onMergeSingle={handleMergeGift}
+            onUnmergeSingle={handleUnmergeGift}
+            onMergeAll={() => handleMergeAll()}
+            onInlineUpdateGift={handleUpdateGift}
+            onDeleteGift={(g) => setDeleteTarget(g)}
+            onPreviewGift={(g) => openLightboxForGift(g, gifts)}
             onAddCategory={handleAddCategory}
             onRenameCategory={handleRenameCategory}
             onDeleteCategory={handleDeleteCategory}
+            onImportBackup={handleImportBackup}
+            onNotify={notify}
+          />
+        </main>
+      ) : (
+        <div className="flex-1 flex min-w-0">
+          {/* Fixed Category Sidebar matching reference video */}
+          <ShowcaseSidebar
+            lang={lang}
+            categories={categories}
+            gifts={gifts}
+            selectedCategoryId={selectedCategoryId}
+            onSelectCategory={(id) => {
+              setSelectedCategoryId(id);
+              document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
+            }}
             isOpenMobile={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
           />
-        )}
 
-        <main className="flex-1 min-w-0 p-5 sm:p-7 max-w-[1600px] mx-auto w-full">
-          {loading ? (
-            <div className="space-y-6">
-              <div className="h-14 rounded-xl bg-[#0E1522] animate-pulse" />
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                {Array.from({length: 8}).map((_, i) => (
-                  <div
-                    key={i}
-                    className="h-72 rounded-xl bg-[#0E1522] border border-white/[0.06] animate-pulse"
-                  />
-                ))}
-              </div>
-            </div>
-          ) : loadError ? (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-8 text-center space-y-3">
-              <p className="text-sm font-bold text-rose-200">{loadError}</p>
-              <button
-                type="button"
-                onClick={refreshLibrary}
-                className="h-9 px-4 rounded-lg bg-[#D4AF37] text-[#080A0F] text-xs font-bold"
-              >
-                إعادة المحاولة
-              </button>
-            </div>
-          ) : activeView === 'library' ? (
-            <div className="space-y-6">
-              {/* Clean Summary Strip (Zero nested card clutter) */}
-              <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-white/[0.07]">
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-bold text-[#F4F1EA]">
-                    {selectedCategoryId === 'all'
-                      ? 'مكتبة الهدايا المتحركة'
-                      : categoryMap.get(selectedCategoryId) || 'مكتبة الهدايا'}
-                  </h1>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-xs text-slate-400">
-                    <span>
-                      إجمالي الهدايا:{' '}
-                      <strong className="font-code text-[#F4F1EA]">{gifts.length}</strong>
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
-                    <span>
-                      مدمجة في الكود:{' '}
-                      <strong className="font-code text-emerald-400">
-                        {library?.stats.mergedGifts ?? 0}
-                      </strong>
-                    </span>
-                    <span aria-hidden="true" className="text-slate-600">
-                      ·
-                    </span>
-                    <span>
-                      الحجم الكلي:{' '}
-                      <strong className="font-code text-slate-200">
-                        {formatBytes(library?.stats.totalSizeBytes ?? 0)}
-                      </strong>
-                    </span>
+          {/* Right Main Showcase Scroll Column */}
+          <main className="flex-1 min-w-0 flex flex-col">
+            {/* 1. HERO SECTION with 3D Phone Mockup (00:00) */}
+            <HeroSection
+              lang={lang}
+              gifts={gifts}
+              categoriesCount={categories.length}
+              mergedCount={library?.stats.mergedGifts ?? 0}
+              canShowDashboard={canShowDashboard}
+              onExploreGallery={() => scrollToSection('gallery')}
+              onSeeVisualPicks={() => scrollToSection('visual-picks')}
+              onOpenGiftPreview={(g) => openLightboxForGift(g, gifts)}
+              onOpenUpload={() => setUploadOpen(true)}
+            />
+
+            {/* 2. VISUAL PICKS HORIZONTAL STRIP (00:01) */}
+            <VisualPicksCarousel
+              lang={lang}
+              gifts={gifts}
+              categoryMap={categoryMap}
+              boxIds={boxIdSet}
+              onOpenPreview={(g) => openLightboxForGift(g, gifts)}
+              onToggleBox={toggleGiftInBox}
+            />
+
+            {/* 3. THE COLLECTION — GALLERY (00:02–00:06 & 00:12–00:17) */}
+            <section id="gallery" className="flex-1 py-10 sm:py-14">
+              <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 space-y-6">
+                {/* Gallery Title Row */}
+                <div className="flex items-end justify-between gap-4">
+                  <div>
+                    <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/80">
+                      {isAr ? 'المجموعة الكاملة' : 'THE COLLECTION'}
+                    </p>
+                    <h2 className="font-brand text-3xl sm:text-4xl font-bold text-white mt-1 tracking-tight">
+                      {isAr ? 'المعرض' : 'Gallery'}
+                    </h2>
+                  </div>
+                  <span className="font-code text-sm text-slate-400 tabular-nums" dir="ltr">
+                    #{filteredGifts.length}
+                  </span>
+                </div>
+
+                {/* Search Input + Compact Filters matching 00:05–00:16 */}
+                <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="search"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder={
+                        isAr ? 'ابحث بالكود أو اسم الهدية...' : 'Search code or name...'
+                      }
+                      className="w-full h-10 ps-10 pe-4 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/55 transition-colors"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={sizeFilter}
+                      onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
+                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      aria-label={isAr ? 'الحجم' : 'Size'}
+                    >
+                      <option value="all">{isAr ? 'الحجم: الكل' : 'Size: All'}</option>
+                      <option value="small">{isAr ? 'أقل من 2 MB' : '< 2 MB'}</option>
+                      <option value="medium">{isAr ? '2 – 10 MB' : '2 – 10 MB'}</option>
+                      <option value="large">{isAr ? 'أكبر من 10 MB' : '> 10 MB'}</option>
+                    </select>
+
+                    <select
+                      value={durationFilter}
+                      onChange={(e) => setDurationFilter(e.target.value as DurationFilter)}
+                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      aria-label={isAr ? 'المدة' : 'Duration'}
+                    >
+                      <option value="all">{isAr ? 'المدة: الكل' : 'Duration: All'}</option>
+                      <option value="short">{isAr ? 'قصيرة (≤ 5ث)' : 'Short (≤ 5s)'}</option>
+                      <option value="medium">{isAr ? 'متوسطة (5–15ث)' : 'Medium (5–15s)'}</option>
+                      <option value="long">{isAr ? 'طويلة (> 15ث)' : 'Long (> 15s)'}</option>
+                    </select>
+
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as SortOption)}
+                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      aria-label={isAr ? 'الترتيب' : 'Sort'}
+                    >
+                      <option value="newest">{isAr ? 'الأحدث' : 'Newest'}</option>
+                      <option value="oldest">{isAr ? 'الأقدم' : 'Oldest'}</option>
+                      <option value="name_asc">{isAr ? 'الاسم (أ–ي)' : 'Name A–Z'}</option>
+                      <option value="size_desc">{isAr ? 'الأكبر حجماً' : 'Largest size'}</option>
+                      <option value="duration_desc">{isAr ? 'الأطول مدة' : 'Longest duration'}</option>
+                    </select>
                   </div>
                 </div>
 
-                {gifts.length > 0 && (
-                  <div className="flex items-center gap-2.5 shrink-0">
+                {/* Results Header matching RESULTS / All effects / Showing 1-24 of N */}
+                <div className="flex items-end justify-between gap-4 pt-2 border-b border-white/[0.06] pb-4">
+                  <div>
+                    <p className="text-[10px] font-semibold tracking-[0.16em] uppercase text-slate-500">
+                      {isAr ? 'النتائج' : 'RESULTS'}
+                    </p>
+                    <h3 className="font-brand text-xl sm:text-2xl font-bold text-white mt-0.5">
+                      {activeCategoryLabel}
+                    </h3>
+                  </div>
+
+                  {filteredGifts.length > 0 && (
+                    <span className="font-code text-xs text-slate-400 tabular-nums">
+                      {isAr
+                        ? `عرض ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} من ${filteredGifts.length}`
+                        : `Showing ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} of ${filteredGifts.length}`}
+                    </span>
+                  )}
+                </div>
+
+                {/* 6-Column Tall Portrait Grid matching 00:02–00:07 */}
+                {gifts.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-[#2DD4BF]/25 bg-[#0A101B]/80 py-16 px-6 text-center max-w-xl mx-auto">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-4">
+                      <Sparkles className="w-7 h-7" />
+                    </div>
+                    <h4 className="text-lg font-bold text-white">
+                      {isAr ? 'المعرض جاهز لاستقبال هداياك' : 'Gallery is ready for your gifts'}
+                    </h4>
+                    <p className="text-xs sm:text-sm text-slate-400 mt-2 leading-relaxed">
+                      {canShowDashboard
+                        ? isAr
+                          ? 'افتح لوحة التحكم أو ارفع ملفات MP4 مباشرة ليتم عرضها هنا ببطاقات طولية ومعاينة داخل إطار الموبايل.'
+                          : 'Upload MP4 gift files from the Dev Dashboard to populate the showcase grid.'
+                        : isAr
+                          ? 'لا توجد هدايا مضافة حالياً.'
+                          : 'No gift effects have been published yet.'}
+                    </p>
+                    {canShowDashboard && (
+                      <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => setUploadOpen(true)}
+                          className="h-10 px-5 rounded-xl accent-gradient-bg text-[#04120F] font-brand text-xs font-bold inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4 stroke-[2.5]" />
+                          <span>ADD NEW GIFT</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveView('dashboard')}
+                          className="h-10 px-5 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] text-xs font-semibold text-white inline-flex items-center gap-2 cursor-pointer"
+                        >
+                          <LayoutDashboard className="w-4 h-4 text-[#2DD4BF]" />
+                          <span>{isAr ? 'فتح لوحة التحكم' : 'Open Dashboard'}</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : filteredGifts.length === 0 ? (
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] p-12 text-center space-y-3">
+                    <p className="text-sm text-slate-300">
+                      {isAr
+                        ? 'لا توجد نتائج تطابق بحثك أو التصنيف المحدد'
+                        : 'No effects match your current search or filter'}
+                    </p>
                     <button
                       type="button"
-                      disabled={isMergingAll || unmergedCount === 0}
-                      onClick={handleMergeAll}
-                      className="h-9 px-4 rounded-lg bg-[#121D30] hover:bg-[#192842] text-[#F3D98B] border border-[#D4AF37]/30 font-brand text-xs font-bold inline-flex items-center gap-2 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSelectedCategoryId('all');
+                        setSizeFilter('all');
+                        setDurationFilter('all');
+                      }}
+                      className="h-9 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-semibold text-[#5EEAD4] cursor-pointer"
                     >
-                      {isMergingAll ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Code2 className="w-3.5 h-3.5" />
-                      )}
-                      <span>MERGE ALL TO CODE ({unmergedCount})</span>
+                      {isAr ? 'عرض جميع الهدايا' : 'Reset filters'}
                     </button>
                   </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-4">
+                      {pageGifts.map((gift) => (
+                        <PortraitGiftCard
+                          key={gift.id}
+                          gift={gift}
+                          categoryName={categoryMap.get(gift.categoryId) || (isAr ? 'هدايا' : 'Gifts')}
+                          lang={lang}
+                          inBox={boxIdSet.has(gift.id)}
+                          onOpenPreview={(g) => openLightboxForGift(g, filteredGifts)}
+                          onToggleBox={toggleGiftInBox}
+                        />
+                      ))}
+                    </div>
+
+                    {/* Centered Pagination Bar matching 00:05–00:06 */}
+                    {totalPages > 1 && (
+                      <div className="pt-8 flex flex-col items-center gap-3">
+                        <div className="flex items-center gap-1.5" dir="ltr">
+                          <button
+                            type="button"
+                            disabled={safePage <= 1}
+                            onClick={() => {
+                              setCurrentPage((p) => Math.max(1, p - 1));
+                              document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
+                            }}
+                            className="h-9 px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                          >
+                            <ChevronLeft className="w-3.5 h-3.5" />
+                            <span>Prev</span>
+                          </button>
+
+                          {paginationPages.map((item, index) =>
+                            item === 'ellipsis' ? (
+                              <span key={`e-${index}`} className="px-2 text-xs text-slate-500">
+                                …
+                              </span>
+                            ) : (
+                              <button
+                                key={item}
+                                type="button"
+                                onClick={() => {
+                                  setCurrentPage(item);
+                                  document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
+                                }}
+                                className={`w-9 h-9 rounded-lg font-code text-xs font-semibold transition-colors cursor-pointer ${
+                                  item === safePage
+                                    ? 'accent-gradient-bg text-[#04120F]'
+                                    : 'bg-[#0A101B] border border-white/[0.08] text-slate-300 hover:border-[#2DD4BF]/40 hover:text-white'
+                                }`}
+                              >
+                                {item}
+                              </button>
+                            ),
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={safePage >= totalPages}
+                            onClick={() => {
+                              setCurrentPage((p) => Math.min(totalPages, p + 1));
+                              document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
+                            }}
+                            className="h-9 px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                          >
+                            <span>Next</span>
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <p className="font-code text-[11px] text-slate-500 tabular-nums">
+                          {isAr
+                            ? `صفحة ${safePage} من ${totalPages} · عرض ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} من ${filteredGifts.length}`
+                            : `Page ${safePage} of ${totalPages} · Showing ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} of ${filteredGifts.length}`}
+                        </p>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
+            </section>
 
-              {/* Filters & Search */}
-              <FilterBar
-                searchQuery={searchQuery}
-                onSearchChange={setSearchQuery}
-                selectedCategoryId={selectedCategoryId}
-                onCategoryChange={setSelectedCategoryId}
-                categories={categories}
-                formatFilter={formatFilter}
-                onFormatChange={setFormatFilter}
-                sizeFilter={sizeFilter}
-                onSizeChange={setSizeFilter}
-                durationFilter={durationFilter}
-                onDurationChange={setDurationFilter}
-                dateFilter={dateFilter}
-                onDateChange={setDateFilter}
-                mergeStatusFilter={mergeStatusFilter}
-                onMergeStatusChange={setMergeStatusFilter}
-                sortBy={sortBy}
-                onSortChange={setSortBy}
-                onResetFilters={resetFilters}
-                hasActiveFilters={hasActiveFilters}
-                filteredCount={filteredGifts.length}
-                totalCount={gifts.length}
-                onOpenMobileCategories={() => setMobileSidebarOpen(true)}
-              />
-
-              {/* Gift Grid OR Empty State */}
-              {gifts.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-[#D4AF37]/30 bg-[#0C121E] px-6 py-16 text-center max-w-2xl mx-auto my-8">
-                  <div className="w-14 h-14 mx-auto rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 text-[#D4AF37] flex items-center justify-center mb-5">
-                    <Upload className="w-7 h-7" />
-                  </div>
-                  <h2 className="text-xl font-bold text-[#F4F1EA]">
-                    ابدأ برفع أول هدية متحركة إلى مكتبتك
-                  </h2>
-                  <p className="text-sm text-slate-400 mt-2 max-w-md mx-auto leading-relaxed">
-                    ارفع ملفاً واحداً أو عدة ملفات MP4 دفعة واحدة. سيحصل كل ملف على ID تلقائي
-                    وصورة مصغرة ومدة وحجم، ثم ادمجه مباشرة في الكود بضغطة زر.
-                  </p>
-                  <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-400">
-                    <span>1. ارفع MP4</span>
-                    <span className="text-[#D4AF37]">←</span>
-                    <span>2. ID تلقائي</span>
-                    <span className="text-[#D4AF37]">←</span>
-                    <span>3. معاينة فورية</span>
-                    <span className="text-[#D4AF37]">←</span>
-                    <span className="font-code text-[#F3D98B]">4. MERGE TO CODE</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setUploadOpen(true)}
-                    className="mt-7 h-11 px-6 rounded-lg bg-[#D4AF37] hover:bg-[#E5C453] text-[#080A0F] font-brand text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4 stroke-[2.5]" />
-                    <span>ADD NEW GIFT</span>
-                  </button>
+            {/* Quiet Footer matching 00:12 */}
+            <footer className="border-t border-white/[0.06] bg-[#060912] py-7 px-5 sm:px-8 lg:px-10">
+              <div className="max-w-[1360px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+                <div>
+                  <span className="font-brand font-bold text-slate-200">AHMED GIFT LIBRARY</span>
+                  <span className="mx-2 text-slate-700">·</span>
+                  <span>
+                    {isAr
+                      ? 'مكتبة هدايا البث المباشر وغرف الصوت'
+                      : 'Live gift effects library for streaming & voice rooms'}
+                  </span>
                 </div>
-              ) : filteredGifts.length === 0 ? (
-                <div className="rounded-xl border border-white/[0.08] bg-[#0E1522] p-12 text-center space-y-3">
-                  <p className="text-sm font-semibold text-slate-200">
-                    لا توجد هدايا تطابق معايير البحث أو الفلترة الحالية
-                  </p>
-                  <button
-                    type="button"
-                    onClick={resetFilters}
-                    className="h-9 px-4 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs font-medium text-[#D4AF37]"
-                  >
-                    عرض جميع الهدايا
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5">
-                    {visibleGifts.map((gift) => (
-                      <GiftCard
-                        key={gift.id}
-                        gift={gift}
-                        categoryName={categoryMap.get(gift.categoryId) || 'غير مصنف'}
-                        isMerging={mergingIds.has(gift.id)}
-                        onPreview={(g) => setPreviewGiftId(g.id)}
-                        onEdit={(g) => setEditGift(g)}
-                        onDelete={(g) => setDeleteTarget(g)}
-                        onMerge={handleMergeGift}
-                        onCopiedId={(id) => notify('info', `تم نسخ المعرّف ${id}`)}
-                      />
-                    ))}
-                  </div>
+                <span className="font-code text-[11px]">
+                  © {new Date().getFullYear()} Ahmed Effects
+                </span>
+              </div>
+            </footer>
+          </main>
+        </div>
+      )}
 
-                  {visibleCount < filteredGifts.length && (
-                    <div className="pt-4 text-center">
-                      <button
-                        type="button"
-                        onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                        className="h-10 px-6 rounded-lg bg-[#0E1522] hover:bg-[#162134] border border-white/[0.1] text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
-                      >
-                        عرض المزيد ({filteredGifts.length - visibleCount} هدية متبقية)
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          ) : (
-            <ManagementPanel
-              key={activeView}
-              gifts={gifts}
-              categories={categories}
-              manifest={manifest}
-              mergingIds={mergingIds}
-              isMergingAll={isMergingAll}
-              onOpenUpload={() => setUploadOpen(true)}
-              onMergeSingle={handleMergeGift}
-              onUnmergeSingle={handleUnmergeGift}
-              onMergeAll={handleMergeAll}
-              onInlineUpdateGift={handleUpdateGift}
-              onDeleteGift={(g) => setDeleteTarget(g)}
-              onPreviewGift={(g) => setPreviewGiftId(g.id)}
-              onImportBackup={handleImportBackup}
-              onNotify={notify}
-              initialFocusManifest={activeView === 'manifest'}
-            />
-          )}
-        </main>
-      </div>
-
-      {/* Modals */}
-      <UploadModal
-        isOpen={uploadOpen}
-        categories={categories}
-        defaultCategoryId={selectedCategoryId}
-        onClose={() => setUploadOpen(false)}
-        onCompleted={async (uploadedGifts, mergedCount) => {
-          await refreshLibrary();
-          notify(
-            'success',
-            `تم رفع ${uploadedGifts.length} هدية بنجاح`,
-            mergedCount > 0
-              ? `تم دمج ${mergedCount} هدية تلقائياً داخل الكود`
-              : `أول معرّف تم إنشاؤه: ${uploadedGifts[0]?.id}`,
-          );
-        }}
-      />
-
-      <GiftPreviewModal
-        gift={previewGift}
-        categoryName={previewGift ? categoryMap.get(previewGift.categoryId) || 'غير مصنف' : ''}
-        isMerging={previewGift ? mergingIds.has(previewGift.id) : false}
-        onClose={() => setPreviewGiftId(null)}
-        onMerge={handleMergeGift}
-        onUnmerge={handleUnmergeGift}
-        onEdit={(g) => setEditGift(g)}
-        onDelete={(g) => setDeleteTarget(g)}
+      {/* Full-Screen Phone Preview Lightbox (00:18–00:25) */}
+      <PhoneLightboxModal
+        gifts={lightboxList}
+        currentIndex={lightboxIndex}
+        categoryMap={categoryMap}
+        lang={lang}
+        boxIds={boxIdSet}
+        canShowDashboard={canShowDashboard}
+        mergingIds={mergingIds}
+        onClose={() => setLightboxIndex(null)}
+        onChangeIndex={(next) => setLightboxIndex(next)}
+        onToggleBox={toggleGiftInBox}
+        onMergeGift={handleMergeGift}
         onNotify={notify}
       />
 
-      <EditGiftModal
-        gift={editGift}
-        categories={categories}
-        onClose={() => setEditGift(null)}
-        onSave={handleUpdateGift}
+      {/* Slide-Over Gift Box Drawer (صندوق الهدايا 00:08–00:11) */}
+      <GiftBoxDrawer
+        isOpen={giftBoxOpen}
+        lang={lang}
+        selectedGifts={selectedBoxGifts}
+        canShowDashboard={canShowDashboard}
+        isMergingSelected={isMergingAll}
+        onClose={() => setGiftBoxOpen(false)}
+        onRemoveGift={(id) => setBoxIds((prev) => prev.filter((item) => item !== id))}
+        onClearAll={() => setBoxIds([])}
+        onOpenPreview={(g) => {
+          setGiftBoxOpen(false);
+          openLightboxForGift(g, selectedBoxGifts);
+        }}
+        onMergeSelected={(ids) => handleMergeAll(ids)}
+        onNotify={notify}
       />
 
-      <ConfirmDeleteModal
-        gift={deleteTarget}
-        isDeleting={isDeleting}
-        onCancel={() => setDeleteTarget(null)}
-        onConfirm={handleConfirmDelete}
-      />
+      {/* DEV-ONLY MODALS — never mounted in published builds */}
+      {canShowDashboard && (
+        <>
+          <UploadModal
+            isOpen={uploadOpen}
+            categories={categories}
+            defaultCategoryId={selectedCategoryId}
+            onClose={() => setUploadOpen(false)}
+            onCompleted={async (uploadedGifts, mergedCount) => {
+              await refreshLibrary();
+              notify(
+                'success',
+                `تم رفع ${uploadedGifts.length} هدية بنجاح`,
+                mergedCount > 0
+                  ? `تم دمج ${mergedCount} هدية داخل الكود تلقائياً`
+                  : `المعرّف: ${uploadedGifts[0]?.id}`,
+              );
+            }}
+          />
+
+          <ConfirmDeleteModal
+            gift={deleteTarget}
+            isDeleting={isDeleting}
+            onCancel={() => setDeleteTarget(null)}
+            onConfirm={handleConfirmDelete}
+          />
+        </>
+      )}
+
+      {/* Local Dev-Only Exit Published Preview Helper (NEVER exists in real published builds because isTrueDevEnv is false) */}
+      {isTrueDevEnv && simulatePublished && (
+        <button
+          type="button"
+          onClick={() => setSimulatePublished(false)}
+          className="fixed bottom-5 right-5 z-40 h-10 px-4 rounded-xl bg-[#0A101B]/95 border border-[#2DD4BF]/50 text-xs font-semibold text-[#5EEAD4] shadow-2xl hover:bg-[#10222A] transition-colors cursor-pointer"
+        >
+          {isAr ? 'العودة لوضع التطوير (إظهار الداشبورد)' : 'Return to Dev Mode (Show Dashboard)'}
+        </button>
+      )}
 
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

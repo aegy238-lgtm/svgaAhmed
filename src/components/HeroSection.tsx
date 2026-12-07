@@ -1,0 +1,251 @@
+import {Film, Play, Plus} from 'lucide-react';
+import type {AppLanguage, Gift} from '../types/gift';
+
+interface HeroSectionProps {
+  lang: AppLanguage;
+  gifts: Gift[];
+  categoriesCount: number;
+  mergedCount: number;
+  canShowDashboard: boolean;
+  onExploreGallery: () => void;
+  onSeeVisualPicks: () => void;
+  onOpenGiftPreview: (gift: Gift) => void;
+  onOpenUpload: () => void;
+}
+
+export function HeroSection({
+  lang,
+  gifts,
+  categoriesCount,
+  mergedCount,
+  canShowDashboard,
+  onExploreGallery,
+  onSeeVisualPicks,
+  onOpenGiftPreview,
+  onOpenUpload,
+}: HeroSectionProps) {
+  const isAr = lang === 'ar';
+
+  // Select up to 3 showcase gifts (prioritizing featured Visual Picks, then newest)
+  const featuredList = gifts.filter((g) => g.featured);
+  const showcasePool = featuredList.length > 0 ? featuredList : gifts;
+  const centerGift = showcasePool[0] ?? null;
+  const sideLeftGift = showcasePool[1] ?? null;
+  const sideRightGift = showcasePool[2] ?? null;
+
+  return (
+    <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
+      <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 sm:py-16 lg:py-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
+          {/* Primary Text Column (matching 00:00 left side) */}
+          <div className="lg:col-span-6 space-y-6">
+            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
+              {isAr
+                ? 'مكتبة خاصة · معاينة كاملة · جودة أصلية'
+                : 'CURATED · FULL LENGTH · READY TO PREVIEW'}
+            </p>
+
+            <h1 className="font-brand text-4xl sm:text-5xl xl:text-[62px] font-extrabold leading-[1.06] tracking-tight text-white [text-wrap:balance]">
+              <span className="block">{isAr ? 'مكتبة أحمد' : 'Ahmed'}</span>
+              <span className="block accent-gradient-text mt-1">
+                {isAr ? 'للهدايا المتحركة' : 'Gift Effects'}
+              </span>
+            </h1>
+
+            <p className="text-sm sm:text-base text-slate-400 max-w-md leading-relaxed">
+              {isAr
+                ? 'أقوى تأثيرات وهدايا البث المباشر وغرف الصوت، مصنفة باحترافية وجاهزة للمعاينة الفورية والإضافة لصندوق الهدايا.'
+                : 'The strongest live gift effects, organized by category and ready to preview or add to your gift box.'}
+            </p>
+
+            {/* Two Hero CTAs matching 00:00 */}
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={onExploreGallery}
+                className="h-11 px-6 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold transition-all duration-200 shadow-[0_8px_28px_rgba(45,212,191,0.22)] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isAr ? 'استكشف الهدايا' : 'Explore effects'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onSeeVisualPicks}
+                className="h-11 px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                {isAr ? 'المختارات المميزة' : 'See visual picks'}
+              </button>
+            </div>
+
+            {/* 3-Column Metric Row matching 00:00 (366 effects | 2 screen sizes | 6 brand looks) */}
+            <div className="pt-4 grid grid-cols-3 gap-6 max-w-md border-t border-white/[0.07]">
+              <div>
+                <p className="font-brand text-2xl sm:text-3xl font-bold text-white tabular-nums">
+                  {gifts.length}
+                </p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {isAr ? 'هدية متحركة' : 'effects'}
+                </p>
+              </div>
+              <div>
+                <p className="font-brand text-2xl sm:text-3xl font-bold text-white tabular-nums">
+                  {categoriesCount}
+                </p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {isAr ? 'تصنيفات' : 'categories'}
+                </p>
+              </div>
+              <div>
+                <p className="font-brand text-2xl sm:text-3xl font-bold text-[#5EEAD4] tabular-nums">
+                  {mergedCount}
+                </p>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  {isAr ? 'مدمجة بالكود' : 'in code'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Iconic 3D Phone + Flanking Preview Cards Showcase (matching 00:00 right side) */}
+          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[420px] sm:min-h-[480px]">
+            {/* Ambient Emerald Aura Behind Phone */}
+            <div
+              className="pointer-events-none absolute w-[320px] h-[320px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
+              aria-hidden="true"
+            />
+
+            {/* Left Flanking Recessed Card */}
+            <div
+              onClick={() => sideLeftGift && onOpenGiftPreview(sideLeftGift)}
+              className={`hidden sm:flex flex-col absolute left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[148px] h-[255px] rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-75 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+                sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
+              }`}
+            >
+              {sideLeftGift?.thumbnailUrl ? (
+                <img
+                  src={sideLeftGift.thumbnailUrl}
+                  alt={sideLeftGift.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover opacity-80"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
+                  <Film className="w-6 h-6 text-[#2DD4BF]/40 mb-2" />
+                  <span className="font-code text-[10px] text-slate-500">MP4 HD</span>
+                </div>
+              )}
+              <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 to-transparent">
+                <span className="font-code text-[10px] text-slate-200 block truncate" dir="ltr">
+                  {sideLeftGift ? sideLeftGift.id : 'GIFT_PREVIEW'}
+                </span>
+              </div>
+            </div>
+
+            {/* Right Flanking Recessed Card */}
+            <div
+              onClick={() => sideRightGift && onOpenGiftPreview(sideRightGift)}
+              className={`hidden sm:flex flex-col absolute right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[148px] h-[255px] rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-75 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+                sideRightGift ? 'cursor-pointer' : 'pointer-events-none'
+              }`}
+            >
+              {sideRightGift?.thumbnailUrl ? (
+                <img
+                  src={sideRightGift.thumbnailUrl}
+                  alt={sideRightGift.name}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover opacity-80"
+                />
+              ) : (
+                <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
+                  <Film className="w-6 h-6 text-[#10B981]/40 mb-2" />
+                  <span className="font-code text-[10px] text-slate-500">FULL SCREEN</span>
+                </div>
+              )}
+              <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 to-transparent">
+                <span className="font-code text-[10px] text-slate-200 block truncate" dir="ltr">
+                  {sideRightGift ? sideRightGift.id : 'GIFT_EFFECT'}
+                </span>
+              </div>
+            </div>
+
+            {/* Center Iconic Smartphone Frame */}
+            <div className="relative z-10 w-[238px] sm:w-[260px] h-[445px] sm:h-[480px] rounded-[40px] p-2.5 bg-gradient-to-b from-[#1E2B3E] via-[#0F1725] to-[#0A101B] border border-white/[0.16] shadow-[0_28px_80px_rgba(0,0,0,0.85),0_0_50px_rgba(45,212,191,0.14)]">
+              {/* Dynamic Island Notch */}
+              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-20 h-4 rounded-full bg-black border border-white/[0.08]" />
+
+              {/* Inner Phone Screen */}
+              <div
+                onClick={() => centerGift && onOpenGiftPreview(centerGift)}
+                className={`relative w-full h-full rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center ${
+                  centerGift ? 'cursor-pointer group' : ''
+                }`}
+              >
+                {centerGift ? (
+                  <>
+                    <video
+                      key={centerGift.id}
+                      src={centerGift.videoUrl}
+                      poster={centerGift.thumbnailUrl || undefined}
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      className="w-full h-full object-cover"
+                    />
+                    <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/75 to-transparent" />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
+
+                    <div className="pointer-events-none absolute top-9 left-4 right-4 flex items-center justify-between text-[9px] font-code tracking-widest text-white/75 uppercase">
+                      <span>AHMED EFFECTS</span>
+                      <span>HD</span>
+                    </div>
+
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <span className="w-12 h-12 rounded-full bg-[#2DD4BF]/90 text-[#04120F] flex items-center justify-center shadow-lg">
+                        <Play className="w-5 h-5 fill-current mr-0.5" />
+                      </span>
+                    </div>
+
+                    <div className="pointer-events-none absolute bottom-5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-black/70 border border-[#2DD4BF]/40 backdrop-blur-md">
+                      <span className="font-code text-[11px] font-semibold text-[#5EEAD4]" dir="ltr">
+                        {centerGift.id}
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#0A1824] via-[#060C16] to-[#04070D]">
+                    <div className="w-14 h-14 rounded-2xl bg-[#2DD4BF]/15 border border-[#2DD4BF]/35 text-[#2DD4BF] flex items-center justify-center mb-4">
+                      <Film className="w-7 h-7" />
+                    </div>
+                    <p className="font-brand text-sm font-bold text-white">
+                      AHMED GIFT LIBRARY
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-1.5 leading-relaxed">
+                      {canShowDashboard
+                        ? isAr
+                          ? 'ارفع أول هدية MP4 من لوحة التحكم لتظهر هنا مباشرة داخل عرض الموبايل'
+                          : 'Upload your first MP4 gift to showcase it live inside the phone preview'
+                        : isAr
+                          ? 'لا توجد هدايا مضافة حالياً'
+                          : 'No gifts available yet'}
+                    </p>
+                    {canShowDashboard && (
+                      <button
+                        type="button"
+                        onClick={onOpenUpload}
+                        className="mt-5 h-9 px-4 rounded-lg accent-gradient-bg text-[#04120F] font-brand text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                        <span>{isAr ? 'رفع هدية الآن' : 'Upload Gift'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

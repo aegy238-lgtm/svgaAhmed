@@ -1,0 +1,390 @@
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Copy,
+  Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import {useEffect, useRef, useState} from 'react';
+import type {AppLanguage, Gift} from '../types/gift';
+import {copyToClipboard, formatBytes} from '../utils/media';
+
+interface PhoneLightboxModalProps {
+  gifts: Gift[];
+  currentIndex: number | null;
+  categoryMap: Map<string, string>;
+  lang: AppLanguage;
+  boxIds: Set<string>;
+  canShowDashboard: boolean;
+  mergingIds: Set<string>;
+  onClose: () => void;
+  onChangeIndex: (nextIndex: number) => void;
+  onToggleBox: (gift: Gift) => void;
+  onMergeGift: (gift: Gift) => void;
+  onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
+}
+
+export function PhoneLightboxModal({
+  gifts,
+  currentIndex,
+  categoryMap,
+  lang,
+  boxIds,
+  canShowDashboard,
+  mergingIds,
+  onClose,
+  onChangeIndex,
+  onToggleBox,
+  onMergeGift,
+  onNotify,
+}: PhoneLightboxModalProps) {
+  const isAr = lang === 'ar';
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [isPlaying, setIsPlaying] = useState(true);
+  const [isMuted, setIsMuted] = useState(false);
+  const [copiedId, setCopiedId] = useState(false);
+
+  const gift =
+    currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
+      ? gifts[currentIndex]
+      : null;
+
+  const hasPrev = currentIndex !== null && currentIndex > 0;
+  const hasNext = currentIndex !== null && currentIndex < gifts.length - 1;
+
+  const goPrev = () => {
+    if (hasPrev && currentIndex !== null) onChangeIndex(currentIndex - 1);
+  };
+  const goNext = () => {
+    if (hasNext && currentIndex !== null) onChangeIndex(currentIndex + 1);
+  };
+
+  useEffect(() => {
+    if (!gift) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key === 'ArrowRight') {
+        if (isAr) goPrev();
+        else goNext();
+      }
+      if (e.key === 'ArrowLeft') {
+        if (isAr) goNext();
+        else goPrev();
+      }
+      if (e.key === ' ' && document.activeElement?.tagName !== 'BUTTON') {
+        e.preventDefault();
+        togglePlay();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [gift, currentIndex, gifts.length, isAr]);
+
+  useEffect(() => {
+    if (!gift || !videoRef.current) return;
+    const video = videoRef.current;
+    video.currentTime = 0;
+
+    const tryAutoPlay = async () => {
+      try {
+        await video.play();
+        setIsPlaying(true);
+      } catch {
+        video.muted = true;
+        setIsMuted(true);
+        try {
+          await video.play();
+          setIsPlaying(true);
+        } catch {
+          setIsPlaying(false);
+        }
+      }
+    };
+    tryAutoPlay();
+  }, [gift?.id]);
+
+  if (!gift || currentIndex === null) return null;
+
+  const inBox = boxIds.has(gift.id);
+  const isMerging = mergingIds.has(gift.id);
+  const categoryName = categoryMap.get(gift.categoryId) || (isAr ? 'هدايا' : 'Gifts');
+
+  const togglePlay = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    if (video.paused) {
+      video.play().then(() => setIsPlaying(true)).catch(() => {});
+    } else {
+      video.pause();
+      setIsPlaying(false);
+    }
+  };
+
+  const handleRestart = () => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = 0;
+    video.play().then(() => setIsPlaying(true)).catch(() => {});
+  };
+
+  const handleCopyId = async () => {
+    const ok = await copyToClipboard(gift.id);
+    if (ok) {
+      setCopiedId(true);
+      onNotify('info', isAr ? `تم نسخ الكود ${gift.id}` : `Copied ${gift.id}`);
+      window.setTimeout(() => setCopiedId(false), 1500);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-[#03050B]/94 backdrop-blur-xl flex items-center justify-center p-4 sm:p-8 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="phone-lightbox-id"
+      onClick={onClose}
+    >
+      {/* Top Close Button matching 00:18–00:25 */}
+      <button
+        type="button"
+        onClick={onClose}
+        className="fixed top-5 right-5 z-20 w-10 h-10 rounded-full bg-white/[0.06] hover:bg-white/[0.14] border border-white/[0.12] text-slate-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+        aria-label={isAr ? 'إغلاق المعاينة' : 'Close preview'}
+      >
+        <X className="w-5 h-5" />
+      </button>
+
+      {/* Main Centered Two-Column Showcase matching 00:18–00:25 */}
+      <div
+        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12 items-center my-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Phone Mockup Stage with Orbital Glow */}
+        <div className="md:col-span-6 relative flex items-center justify-center py-4">
+          {/* Subtle Orbital Rings behind Phone */}
+          <div
+            className="pointer-events-none absolute w-[360px] h-[160px] rounded-full phone-orbital-ring -rotate-12 opacity-60"
+            aria-hidden="true"
+          />
+          <div
+            className="pointer-events-none absolute w-[290px] h-[290px] rounded-full bg-[#2DD4BF]/12 blur-[70px]"
+            aria-hidden="true"
+          />
+
+          {/* Smartphone Bezel */}
+          <div className="relative z-10 w-[265px] sm:w-[292px] h-[515px] sm:h-[570px] rounded-[42px] p-2.5 bg-gradient-to-b from-[#202D40] via-[#101826] to-[#0A101B] border border-white/[0.18] shadow-[0_30px_90px_rgba(0,0,0,0.9),0_0_60px_rgba(45,212,191,0.14)]">
+            {/* Dynamic Island */}
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-20 h-4 rounded-full bg-black border border-white/[0.08]" />
+
+            {/* Phone Screen */}
+            <div
+              onClick={togglePlay}
+              className="relative w-full h-full rounded-[33px] overflow-hidden bg-[#04070D] cursor-pointer"
+            >
+              <video
+                ref={videoRef}
+                key={gift.id}
+                src={gift.videoUrl}
+                poster={gift.thumbnailUrl || undefined}
+                autoPlay
+                loop
+                muted={isMuted}
+                playsInline
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                className="w-full h-full object-contain bg-[#04070D]"
+              />
+
+              {/* Subtle Top Micro Header inside Phone */}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 to-transparent px-4 pt-9 flex items-start justify-between">
+                <span className="font-code text-[9px] tracking-[0.16em] text-white/75 uppercase">
+                  AHMED EFFECTS
+                </span>
+                <span className="font-code text-[9px] text-[#5EEAD4]/90 uppercase">
+                  {gift.format}
+                </span>
+              </div>
+
+              {/* Bottom ID Capsule inside Phone Screen matching 00:19–00:24 */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/85 to-transparent flex items-end justify-center pb-5">
+                <span
+                  className="px-4 py-1 rounded-full bg-black/75 border border-[#2DD4BF]/40 font-code text-[11px] font-semibold text-[#5EEAD4] backdrop-blur-md"
+                  dir="ltr"
+                >
+                  {gift.id}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Technical Details & Action Controls matching 00:18–00:25 */}
+        <div className="md:col-span-6 max-w-sm w-full mx-auto space-y-6">
+          <div>
+            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
+              {isAr ? 'تأثير مباشر' : 'LIVE EFFECT'}
+            </p>
+            <h2
+              id="phone-lightbox-id"
+              className="font-code text-3xl sm:text-4xl font-bold text-white mt-1.5 tracking-tight"
+              dir="ltr"
+            >
+              {gift.id}
+            </h2>
+            <p className="text-sm text-slate-300 mt-1.5 font-medium">{gift.name}</p>
+
+            {/* Quiet unboxed metadata line */}
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-3">
+              <span>{categoryName}</span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span>{isAr ? 'ملء الشاشة' : 'Full screen'}</span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span className="font-code">{formatBytes(gift.size)}</span>
+            </div>
+          </div>
+
+          {/* Full duration hairline row */}
+          <div className="py-3.5 border-y border-white/[0.08] flex items-center justify-between text-xs">
+            <span className="text-slate-400">{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
+            <span className="font-code text-sm font-semibold text-white tabular-nums" dir="ltr">
+              {gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—'}
+            </span>
+          </div>
+
+          {/* Carousel Prev / Counter / Next matching 00:20–00:24 */}
+          <div className="flex items-center justify-between gap-4" dir="ltr">
+            <button
+              type="button"
+              disabled={!hasPrev}
+              onClick={goPrev}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-white flex items-center justify-center disabled:opacity-30 transition-colors cursor-pointer"
+              aria-label="Previous gift"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+
+            <span className="font-code text-xs text-slate-300 tabular-nums">
+              {currentIndex + 1} / {gifts.length}
+            </span>
+
+            <button
+              type="button"
+              disabled={!hasNext}
+              onClick={goNext}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-white flex items-center justify-center disabled:opacity-30 transition-colors cursor-pointer"
+              aria-label="Next gift"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Signature Primary Gradient CTA matching Request button in 00:19 */}
+          <button
+            type="button"
+            onClick={() => onToggleBox(gift)}
+            className={`w-full h-12 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              inBox
+                ? 'bg-[#2DD4BF]/18 border border-[#2DD4BF]/55 text-[#5EEAD4]'
+                : 'accent-gradient-bg text-[#04120F] shadow-[0_10px_30px_rgba(45,212,191,0.24)]'
+            }`}
+          >
+            {inBox ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>{isAr ? 'موجودة في صندوق الهدايا' : 'Added to Gift Box'}</span>
+              </>
+            ) : (
+              <span>{isAr ? 'إضافة لصندوق الهدايا' : 'Add to Gift Box'}</span>
+            )}
+          </button>
+
+          {/* Compact Circular Utility Controls matching bottom icons in 00:24 */}
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={togglePlay}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              title={isPlaying ? (isAr ? 'إيقاف مؤقت' : 'Pause') : isAr ? 'تشغيل' : 'Play'}
+            >
+              {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRestart}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              title={isAr ? 'إعادة التشغيل' : 'Replay'}
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setIsMuted((prev) => !prev);
+                if (videoRef.current) videoRef.current.muted = !isMuted;
+              }}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              title={isMuted ? (isAr ? 'تشغيل الصوت' : 'Unmute') : isAr ? 'كتم الصوت' : 'Mute'}
+            >
+              {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleCopyId}
+              className="w-10 h-10 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+              title={isAr ? 'نسخ الكود' : 'Copy ID'}
+            >
+              {copiedId ? (
+                <Check className="w-4 h-4 text-emerald-400" />
+              ) : (
+                <Copy className="w-4 h-4" />
+              )}
+            </button>
+
+            {canShowDashboard && (
+              <button
+                type="button"
+                disabled={isMerging || gift.merged}
+                onClick={() => onMergeGift(gift)}
+                className={`h-10 px-3.5 rounded-full text-xs font-semibold inline-flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                  gift.merged
+                    ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 cursor-default'
+                    : 'bg-white/[0.05] hover:bg-[#2DD4BF]/15 border-white/[0.12] hover:border-[#2DD4BF]/50 text-[#5EEAD4]'
+                }`}
+                title="MERGE TO CODE"
+              >
+                {isMerging ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : gift.merged ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <Code2 className="w-3.5 h-3.5" />
+                )}
+                <span className="font-code text-[11px]">
+                  {gift.merged ? 'MERGED' : 'MERGE'}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <p className="text-center text-[11px] text-slate-500">
+            {isAr ? 'اضغط بالخارج للإغلاق' : 'Tap outside to close'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
