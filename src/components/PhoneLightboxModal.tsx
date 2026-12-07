@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -28,6 +29,7 @@ interface PhoneLightboxModalProps {
   onChangeIndex: (nextIndex: number) => void;
   onToggleBox: (gift: Gift) => void;
   onMergeGift: (gift: Gift) => void;
+  onOpenDashboard?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -43,6 +45,7 @@ export function PhoneLightboxModal({
   onChangeIndex,
   onToggleBox,
   onMergeGift,
+  onOpenDashboard,
   onNotify,
 }: PhoneLightboxModalProps) {
   const isAr = lang === 'ar';
@@ -50,6 +53,7 @@ export function PhoneLightboxModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [videoError, setVideoError] = useState(false);
 
   const gift =
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
@@ -88,7 +92,8 @@ export function PhoneLightboxModal({
   }, [gift, currentIndex, gifts.length, isAr]);
 
   useEffect(() => {
-    if (!gift || !videoRef.current) return;
+    setVideoError(false);
+    if (!gift || gift.videoAvailable === false || !videoRef.current) return;
     const video = videoRef.current;
     video.currentTime = 0;
 
@@ -108,9 +113,11 @@ export function PhoneLightboxModal({
       }
     };
     tryAutoPlay();
-  }, [gift?.id]);
+  }, [gift?.id, gift?.videoUrl, gift?.videoAvailable]);
 
   if (!gift || currentIndex === null) return null;
+
+  const videoUnavailable = gift.videoAvailable === false || videoError;
 
   const inBox = boxIds.has(gift.id);
   const isMerging = mergingIds.has(gift.id);
@@ -185,22 +192,65 @@ export function PhoneLightboxModal({
 
             {/* Phone Screen */}
             <div
-              onClick={togglePlay}
+              onClick={() => {
+                if (!videoUnavailable) togglePlay();
+              }}
               className="relative w-full h-full rounded-[33px] overflow-hidden bg-[#04070D] cursor-pointer"
             >
-              <video
-                ref={videoRef}
-                key={gift.id}
-                src={gift.videoUrl}
-                poster={gift.thumbnailUrl || undefined}
-                autoPlay
-                loop
-                muted={isMuted}
-                playsInline
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                className="w-full h-full object-contain bg-[#04070D]"
-              />
+              {videoUnavailable ? (
+                <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
+                  {gift.thumbnailUrl && (
+                    <img
+                      src={gift.thumbnailUrl}
+                      alt={gift.name}
+                      className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px]"
+                    />
+                  )}
+                  <div className="relative z-10 mx-4 p-4 rounded-2xl bg-[#070B14]/90 border border-amber-400/35 text-center space-y-2.5 backdrop-blur-md">
+                    <div className="w-10 h-10 mx-auto rounded-full bg-amber-400/15 text-amber-300 flex items-center justify-center">
+                      <AlertTriangle className="w-5 h-5" />
+                    </div>
+                    <p className="text-xs font-bold text-amber-200">
+                      {isAr
+                        ? 'ملف الفيديو (MP4) غير متوفر حالياً'
+                        : 'Video file (MP4) is missing'}
+                    </p>
+                    <p className="text-[11px] text-slate-400 leading-relaxed">
+                      {isAr
+                        ? 'ملف الفيديو غير موجود على الخادم حالياً. توجد الصورة المصغرة والبيانات فقط.'
+                        : 'The MP4 asset is not present on the server for this gift.'}
+                    </p>
+                    {canShowDashboard && onOpenDashboard && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onClose();
+                          onOpenDashboard();
+                        }}
+                        className="mt-1 h-8 px-3 rounded-lg accent-gradient-bg text-[#04120F] text-[11px] font-bold cursor-pointer"
+                      >
+                        {isAr ? 'استعادة MP4 من لوحة التحكم' : 'Restore MP4 in Dashboard'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <video
+                  ref={videoRef}
+                  key={`${gift.id}-${gift.videoUrl}`}
+                  src={gift.videoUrl}
+                  poster={gift.thumbnailUrl || undefined}
+                  autoPlay
+                  loop
+                  muted={isMuted}
+                  playsInline
+                  onPlay={() => setIsPlaying(true)}
+                  onPause={() => setIsPlaying(false)}
+                  onError={() => setVideoError(true)}
+                  className="w-full h-full object-contain bg-[#04070D]"
+                />
+              )}
 
               {/* Subtle Top Micro Header inside Phone */}
               <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 to-transparent px-4 pt-9 flex items-start justify-between">

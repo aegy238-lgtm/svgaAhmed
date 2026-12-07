@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   Code2,
@@ -8,18 +9,21 @@ import {
   FileJson,
   FolderPlus,
   Loader2,
+  Lock,
   Pencil,
   Plus,
   ShieldCheck,
   Star,
   Trash2,
   Unlink,
+  Unlock,
   Upload,
   X,
 } from 'lucide-react';
 import {useRef, useState} from 'react';
 import type {AppLanguage, Category, Gift, MergedGiftEntry} from '../types/gift';
-import {copyToClipboard, formatBytes, formatDuration} from '../utils/media';
+import {relinkGiftVideo} from '../utils/api';
+import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
 
 interface DevDashboardProps {
   lang: AppLanguage;
@@ -44,6 +48,8 @@ interface DevDashboardProps {
   onRenameCategory: (id: string, name: string, nameEn?: string) => Promise<void>;
   onDeleteCategory: (id: string) => Promise<void>;
   onImportBackup: (file: File) => Promise<void>;
+  onRefreshLibrary: () => Promise<void>;
+  onAtomicDeleteAll: () => Promise<void>;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -67,10 +73,20 @@ export function DevDashboard({
   onRenameCategory,
   onDeleteCategory,
   onImportBackup,
+  onRefreshLibrary,
+  onAtomicDeleteAll,
   onNotify,
 }: DevDashboardProps) {
   const isAr = lang === 'ar';
   const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const batchRelinkInputRef = useRef<HTMLInputElement | null>(null);
+  const singleRelinkInputRef = useRef<HTMLInputElement | null>(null);
+  const [singleRelinkTargetId, setSingleRelinkTargetId] = useState<string | null>(null);
+  const [relinkingState, setRelinkingState] = useState<{done: number; total: number} | null>(null);
+  const [atomicUnlocked, setAtomicUnlocked] = useState(false);
+  const [atomicModalOpen, setAtomicModalOpen] = useState(false);
+  const [atomicConfirmChecked, setAtomicConfirmChecked] = useState(false);
+  const [isAtomicDeleting, setIsAtomicDeleting] = useState(false);
   const [activeTab, setActiveTab] = useState<'gifts' | 'categories' | 'manifest'>('gifts');
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
@@ -84,7 +100,8 @@ export function DevDashboard({
   const [editingCatAr, setEditingCatAr] = useState('');
   const [editingCatEn, setEditingCatEn] = useState('');
 
-  const unmergedCount = gifts.filter((g) => !g.merged).length;
+  const missingVideoGifts = gifts.filter((g) => g.videoAvailable === false);
+  const unmergedCount = gifts.filter((g) => !g.merged && g.videoAvailable !== false).length;
 
   const handleExportBackup = () => {
     window.location.href = '/api/backup/export';
@@ -101,6 +118,99 @@ export function DevDashboard({
     } finally {
       setImporting(false);
     }
+  };
+
+  const handleSingleRelinkChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    const targetId = singleRelinkTargetId;
+    e.target.value = '';
+    setSingleRelinkTargetId(null);
+    if (!file || !targetId) return;
+
+    setRelinkingState({done: 0, total: 1});
+    try {
+      const info = await extractVideoMetadata(file);
+      const res = await relinkGiftVideo({id: targetId, file, duration: info.duration});
+      await onRefreshLibrary();
+      notifySuccessRelink(res.message);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'فشل ربط ملف الفيديو');
+    } finally {
+      setRelinkingState(null);
+    }
+  };
+
+  const notifySuccessRelink = (msg: string) => {
+    onNotify('success', msg);
+  };
+
+  const handleBatchRelinkChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter(
+      (f) => f.type === 'video/mp4' || f.name.toLowerCase().endsWith('.mp4'),
+    );
+    e.target.value = '';
+    if (files.length === 0) return;
+
+    const giftsById = new Map(gifts.map((g) => [g.id.toUpperCase(), g]));
+    const giftsByName = new Map(gifts.map((g) => [g.name.trim().toLowerCase(), g]));
+    const matches: Array<{gift: Gift; file: File}> = [];
+
+    for (const file of files) {
+      const upper = file.name.toUpperCase();
+      const idMatch = upper.match(/GIFT_(\d{6,})/);
+      let matched: Gift | undefined;
+      if (idMatch) {
+        matched = giftsById.get(`GIFT_${idMatch[1]}`);
+      }
+      if (!matched) {
+        const numMatch = file.name.replace(/\.[^/.]+$/, '').match(/^(\d{1,6})$/);
+        if (numMatch) {
+          const padded = `GIFT_${numMatch[1].padStart(6, '0')}`;
+          matched = giftsById.get(padded);
+        }
+      }
+      if (!matched) {
+        matched = giftsByName.get(cleanFileNameToTitle(file.name).toLowerCase());
+      }
+      if (matched) {
+        matches.push({gift: matched, file});
+      }
+    }
+
+    if (matches.length === 0) {
+      onNotify(
+        'error',
+        isAr
+          ? 'لم يتم مطابقة أي ملف MP4 مع الهدايا الحالية'
+          : 'No MP4 files matched existing Gift IDs',
+        isAr
+          ? 'تأكد أن أسماء الملفات تبدأ برقم الهدية مثل GIFT_000001.mp4 أو استخدم زر الرفع في صف الهدية.'
+          : 'Ensure filenames match IDs like GIFT_000001.mp4, or upload individually per row.',
+      );
+      return;
+    }
+
+    setRelinkingState({done: 0, total: matches.length});
+    let restored = 0;
+    for (let i = 0; i < matches.length; i += 1) {
+      const {gift, file} = matches[i];
+      try {
+        await relinkGiftVideo({id: gift.id, file});
+        restored += 1;
+      } catch {
+        // Continue restoring remaining files
+      }
+      setRelinkingState({done: i + 1, total: matches.length});
+    }
+
+    await onRefreshLibrary();
+    setRelinkingState(null);
+    onNotify(
+      restored > 0 ? 'success' : 'error',
+      isAr
+        ? `تم استعادة ودمج ${restored} من ${matches.length} ملف فيديو بنجاح`
+        : `Restored & merged ${restored} of ${matches.length} MP4 files`,
+    );
   };
 
   const handleNameCommit = async (gift: Gift) => {
@@ -192,6 +302,67 @@ export function DevDashboard({
         </div>
       </div>
 
+      {/* Missing MP4 Recovery Banner */}
+      {missingVideoGifts.length > 0 && (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-400/35 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 text-xs text-amber-100">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                {isAr
+                  ? `تنبيه: ${missingVideoGifts.length} هدية بدون ملف فيديو (MP4) على الخادم`
+                  : `Warning: ${missingVideoGifts.length} gifts are missing their MP4 video files`}
+              </p>
+              <p className="text-amber-200/80 leading-relaxed">
+                {isAr
+                  ? 'البيانات والصور المصغرة موجودة، لكن ملفات الفيديو في public/gifts غير موجودة (تحدث عند نسخ المشروع أو نقله دون ملفات MP4). اختر ملفات MP4 لاستعادتها تلقائياً حسب GIFT_XXXXXX.'
+                  : 'Metadata and thumbnails are present, but MP4 files in public/gifts are missing. Select your MP4 files to auto-match by GIFT_XXXXXX ID and merge them.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={batchRelinkInputRef}
+              type="file"
+              accept="video/mp4,.mp4"
+              multiple
+              className="hidden"
+              onChange={handleBatchRelinkChange}
+            />
+            <input
+              ref={singleRelinkInputRef}
+              type="file"
+              accept="video/mp4,.mp4"
+              className="hidden"
+              onChange={handleSingleRelinkChange}
+            />
+            <button
+              type="button"
+              disabled={Boolean(relinkingState)}
+              onClick={() => batchRelinkInputRef.current?.click()}
+              className="h-9 px-4 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#0A101B] text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            >
+              {relinkingState ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>
+                    {relinkingState.done}/{relinkingState.total}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>
+                    {isAr ? 'استعادة ملفات MP4 دفعة واحدة' : 'Restore MP4s (Batch)'}
+                  </span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Header + Primary Actions */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
         <div>
@@ -258,6 +429,45 @@ export function DevDashboard({
             )}
             <span>{isAr ? 'استيراد نسخة' : 'Import Backup'}</span>
           </button>
+
+          {gifts.length > 0 && (
+            <div className="inline-flex items-center rounded-lg border border-rose-500/30 bg-rose-500/[0.06] p-0.5 gap-1">
+              <button
+                type="button"
+                onClick={() => setAtomicUnlocked((prev) => !prev)}
+                className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                  atomicUnlocked
+                    ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40'
+                    : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
+                }`}
+                title={
+                  isAr
+                    ? 'قفل أمان لتفعيل زر الحذف الذري لكل الهدايا'
+                    : 'Safety lock for atomic delete all'
+                }
+              >
+                {atomicUnlocked ? (
+                  <Unlock className="w-3.5 h-3.5 text-amber-300" />
+                ) : (
+                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                )}
+                <span>{atomicUnlocked ? (isAr ? 'مفتوح' : 'Unlocked') : isAr ? 'القفل الذري' : 'Atomic Lock'}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={!atomicUnlocked || isAtomicDeleting}
+                onClick={() => {
+                  setAtomicConfirmChecked(false);
+                  setAtomicModalOpen(true);
+                }}
+                className="h-8 px-3 rounded-md bg-rose-600 hover:bg-rose-500 disabled:bg-rose-950/50 disabled:text-rose-300/40 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>{isAr ? `حذف الكل (${gifts.length})` : `Delete All (${gifts.length})`}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -426,7 +636,12 @@ export function DevDashboard({
                           {formatDuration(gift.duration)}
                         </td>
                         <td className="py-2 px-4 whitespace-nowrap">
-                          {gift.merged ? (
+                          {gift.videoAvailable === false ? (
+                            <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              <span>{isAr ? 'MP4 مفقود' : 'Missing MP4'}</span>
+                            </span>
+                          ) : gift.merged ? (
                             <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
                               <Check className="w-3.5 h-3.5" />
                               <span>{isAr ? 'مدمجة' : 'Merged'}</span>
@@ -448,7 +663,20 @@ export function DevDashboard({
                               <Eye className="w-4 h-4" />
                             </button>
 
-                            {!gift.merged ? (
+                            {gift.videoAvailable === false ? (
+                              <button
+                                type="button"
+                                disabled={Boolean(relinkingState)}
+                                onClick={() => {
+                                  setSingleRelinkTargetId(gift.id);
+                                  singleRelinkInputRef.current?.click();
+                                }}
+                                className="h-7 px-2.5 rounded-md bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/40 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <span>{isAr ? 'رفع MP4' : 'Upload MP4'}</span>
+                              </button>
+                            ) : !gift.merged ? (
                               <button
                                 type="button"
                                 disabled={isMerging}
@@ -636,6 +864,114 @@ export function DevDashboard({
             >
               {manifestText}
             </pre>
+          </div>
+        </div>
+      )}
+
+      {/* Atomic Delete Confirmation Modal */}
+      {atomicModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="atomic-delete-title"
+          onClick={() => !isAtomicDeleting && setAtomicModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-[#0A101B] border border-rose-500/40 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-white/[0.08] flex items-center justify-between">
+              <div className="flex items-center gap-2 text-rose-400">
+                <AlertTriangle className="w-5 h-5" />
+                <h2 id="atomic-delete-title" className="text-base font-bold text-white">
+                  {isAr ? 'الحذف الذري لكل الهدايا المرفوعة' : 'Atomic Delete All Gifts'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={isAtomicDeleting}
+                onClick={() => setAtomicModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-200 leading-relaxed">
+                {isAr
+                  ? `سيتم حذف جميع الهدايا المرفوعة وعددها (${gifts.length}) نهائياً، بما يشمل:`
+                  : `All ${gifts.length} uploaded gifts will be permanently deleted, including:`}
+              </p>
+
+              <ul className="text-xs text-slate-400 space-y-1.5 list-disc list-inside leading-relaxed">
+                <li>
+                  {isAr
+                    ? 'جميع ملفات الفيديو MP4 والصور المصغرة (Thumbnails)'
+                    : 'All MP4 videos and thumbnail files'}
+                </li>
+                <li>
+                  {isAr
+                    ? 'سجل المكتبة وملفات الكود (gifts-manifest.json و gifts.json)'
+                    : 'Library registry and manifest JSON files'}
+                </li>
+                <li>
+                  {isAr
+                    ? 'إعادة عداد الترقيم التلقائي إلى GIFT_000001 (مع الإبقاء على التصنيفات)'
+                    : 'Reset ID sequence back to GIFT_000001 (categories are preserved)'}
+                </li>
+              </ul>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-100 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={atomicConfirmChecked}
+                  onChange={(e) => setAtomicConfirmChecked(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 accent-rose-500 rounded cursor-pointer"
+                />
+                <span>
+                  {isAr
+                    ? 'أفهم أن الحذف الذري نهائي ولا يمكن التراجع عنه'
+                    : 'I understand this atomic wipe is permanent and irreversible'}
+                </span>
+              </label>
+            </div>
+
+            <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={isAtomicDeleting}
+                onClick={() => setAtomicModalOpen(false)}
+                className="h-9 px-4 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-slate-200 cursor-pointer"
+              >
+                {isAr ? 'إلغاء' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={!atomicConfirmChecked || isAtomicDeleting}
+                onClick={async () => {
+                  setIsAtomicDeleting(true);
+                  try {
+                    await onAtomicDeleteAll();
+                    setAtomicModalOpen(false);
+                    setAtomicUnlocked(false);
+                    setAtomicConfirmChecked(false);
+                  } finally {
+                    setIsAtomicDeleting(false);
+                  }
+                }}
+                className="h-9 px-4 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-45 cursor-pointer"
+              >
+                {isAtomicDeleting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>{isAr ? 'تنفيذ الحذف الذري' : 'Execute Atomic Delete'}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

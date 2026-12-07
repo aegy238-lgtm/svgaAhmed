@@ -120,6 +120,23 @@ export async function uploadGiftFile(params: {
   return parseJsonResponse<{message: string; gift: Gift}>(res);
 }
 
+export async function relinkGiftVideo(params: {
+  id: string;
+  file: File;
+  duration?: number;
+}): Promise<{message: string; gift: Gift}> {
+  const formData = new FormData();
+  formData.append('video', params.file, params.file.name);
+  if (params.duration !== undefined && params.duration > 0) {
+    formData.append('duration', String(params.duration));
+  }
+  const res = await fetch(`/api/gifts/${encodeURIComponent(params.id)}/relink`, {
+    method: 'POST',
+    body: formData,
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
 export async function updateGift(
   id: string,
   payload: {name?: string; categoryId?: string; featured?: boolean},
@@ -137,6 +154,18 @@ export async function deleteGift(id: string): Promise<{message: string}> {
     method: 'DELETE',
   });
   return parseJsonResponse<{message: string}>(res);
+}
+
+export async function atomicDeleteAllGifts(): Promise<{
+  message: string;
+  deletedCount: number;
+}> {
+  const res = await fetch('/api/gifts', {
+    method: 'DELETE',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({confirmPhrase: 'DELETE_ALL'}),
+  });
+  return parseJsonResponse<{message: string; deletedCount: number}>(res);
 }
 
 export async function mergeGiftToCode(id: string): Promise<{

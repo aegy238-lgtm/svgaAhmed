@@ -1,5 +1,5 @@
 import {Check, Film, Play} from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
 
 interface PortraitGiftCardProps {
@@ -24,6 +24,16 @@ export function PortraitGiftCard({
   const isAr = lang === 'ar';
   const [hovered, setHovered] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
+
+  useEffect(() => {
+    setVideoReady(false);
+    setVideoFailed(false);
+  }, [gift.id, gift.videoUrl]);
+
+  const canPlayHoverVideo = hovered && gift.videoAvailable !== false && !videoFailed;
+  const showHoverVideo = canPlayHoverVideo && videoReady;
 
   const durationText =
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
@@ -31,7 +41,10 @@ export function PortraitGiftCard({
   return (
     <article
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
+      onMouseLeave={() => {
+        setHovered(false);
+        setVideoReady(false);
+      }}
       className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
@@ -52,7 +65,7 @@ export function PortraitGiftCard({
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
         className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
       >
-        {/* Thumbnail Image (Default for maximum performance) */}
+        {/* Thumbnail Image (Default for maximum performance; stays visible until video frame is ready) */}
         {gift.thumbnailUrl && !thumbFailed ? (
           <img
             src={gift.thumbnailUrl}
@@ -61,7 +74,7 @@ export function PortraitGiftCard({
             referrerPolicy="no-referrer"
             onError={() => setThumbFailed(true)}
             className={`w-full h-full object-cover transition-opacity duration-200 ${
-              hovered ? 'opacity-0' : 'opacity-100'
+              showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />
         ) : (
@@ -77,7 +90,7 @@ export function PortraitGiftCard({
         )}
 
         {/* Lazy Single-Card Video on Hover (never plays all videos at once) */}
-        {hovered && (
+        {canPlayHoverVideo && (
           <video
             src={gift.videoUrl}
             autoPlay
@@ -85,7 +98,15 @@ export function PortraitGiftCard({
             loop
             playsInline
             preload="metadata"
-            className="absolute inset-0 w-full h-full object-cover bg-[#04070D]"
+            onLoadedData={() => setVideoReady(true)}
+            onCanPlay={() => setVideoReady(true)}
+            onError={() => {
+              setVideoFailed(true);
+              setVideoReady(false);
+            }}
+            className={`absolute inset-0 w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
+              videoReady ? 'opacity-100' : 'opacity-0'
+            }`}
           />
         )}
 

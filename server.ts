@@ -20,6 +20,9 @@ const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const MERGED_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
 const MERGED_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbnails');
 const PUBLIC_MANIFEST_PATH = path.resolve(PUBLIC_DIR, 'gifts-manifest.json');
+const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
+const DIST_GIFTS_DIR = path.resolve(DIST_DIR, 'gifts');
+const DIST_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbnails');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_MANIFEST_PATH = path.resolve(SRC_DATA_DIR, 'gifts.json');
 
@@ -277,6 +280,88 @@ function safeUnlink(filePath: string | null | undefined) {
   }
 }
 
+function clearDirectoryFiles(dir: string) {
+  if (!fs.existsSync(dir)) return;
+  try {
+    for (const entry of fs.readdirSync(dir)) {
+      const target = resolveSafePath(dir, entry);
+      try {
+        if (fs.statSync(target).isFile()) {
+          fs.unlinkSync(target);
+        }
+      } catch {
+        // Ignore individual cleanup error
+      }
+    }
+  } catch {
+    // Ignore directory read error
+  }
+}
+
+function findExistingFile(dirs: string[], fileName: string): string | null {
+  for (const dir of dirs) {
+    try {
+      const candidate = resolveSafePath(dir, fileName);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Ignore invalid path
+    }
+  }
+  return null;
+}
+
+function streamVideoFile(req: express.Request, res: express.Response, filePath: string) {
+  const stat = fs.statSync(filePath);
+  const fileSize = stat.size;
+  const range = req.headers.range;
+
+  res.setHeader('Content-Type', 'video/mp4');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (!match) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+    const start = match[1] ? Number.parseInt(match[1], 10) : 0;
+    const end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
+    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
+      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
+      return;
+    }
+
+    const chunkSize = end - start + 1;
+    res.status(206);
+    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
+    res.setHeader('Content-Length', String(chunkSize));
+    const stream = fs.createReadStream(filePath, {start, end});
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  } else {
+    res.setHeader('Content-Length', String(fileSize));
+    if (req.method === 'HEAD') {
+      res.status(200).end();
+      return;
+    }
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    res.on('close', () => stream.destroy());
+    stream.pipe(res);
+  }
+}
+
 function buildLibraryResponse(isDevMode: boolean) {
   const lib = readLibrary();
   const manifest = readManifest();
@@ -285,8 +370,11 @@ function buildLibraryResponse(isDevMode: boolean) {
   let dirty = false;
   let gifts = lib.gifts.map((gift) => {
     const manifestEntry = manifestById.get(gift.id);
-    const expectedMergedPath = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
-    const actuallyMerged = Boolean(manifestEntry && fs.existsSync(expectedMergedPath));
+    const hasMergedFile = Boolean(
+      findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR], `${gift.id}.mp4`),
+    );
+    const hasUploadFile = Boolean(findExistingFile([UPLOADS_DIR], gift.videoFileName));
+    const actuallyMerged = Boolean(manifestEntry && (hasMergedFile || hasUploadFile) && hasMergedFile);
     const mergedFilePath = actuallyMerged ? `/gifts/${gift.id}.mp4` : null;
 
     if (gift.merged !== actuallyMerged || gift.mergedFilePath !== mergedFilePath) {
@@ -311,33 +399,62 @@ function buildLibraryResponse(isDevMode: boolean) {
   // If storage/library.json is empty (e.g. clean published container) but baked manifest has gifts,
   // hydrate directly from gifts-manifest.json with static /gifts/ and /thumbnails/ URLs!
   if (gifts.length === 0 && manifest.length > 0) {
-    gifts = manifest.map((entry) => ({
-      id: entry.id,
-      name: entry.name,
-      categoryId: entry.categoryId || 'animated-gifts',
-      format: 'mp4',
-      size: entry.size || 0,
-      duration: entry.duration || 0,
-      featured: Boolean(entry.featured),
-      videoFileName: `${entry.id}.mp4`,
-      thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
-      videoUrl: entry.file,
-      thumbnailUrl: entry.thumbnail || null,
-      createdAt: entry.mergedAt || new Date().toISOString(),
-      updatedAt: entry.mergedAt || new Date().toISOString(),
-      merged: true,
-      mergedAt: entry.mergedAt || new Date().toISOString(),
-      mergedFilePath: entry.file,
-    }));
+    gifts = manifest.map((entry) => {
+      const hasVideo = Boolean(
+        findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR, UPLOADS_DIR], `${entry.id}.mp4`),
+      );
+      const hasThumb = Boolean(
+        findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR, THUMBNAILS_DIR], `${entry.id}.jpg`),
+      );
+      return {
+        id: entry.id,
+        name: entry.name,
+        categoryId: entry.categoryId || 'animated-gifts',
+        format: 'mp4',
+        size: entry.size || 0,
+        duration: entry.duration || 0,
+        featured: Boolean(entry.featured),
+        videoFileName: `${entry.id}.mp4`,
+        thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
+        videoUrl: entry.file,
+        thumbnailUrl: hasThumb ? `/thumbnails/${entry.id}.jpg` : entry.thumbnail || null,
+        createdAt: entry.mergedAt || new Date().toISOString(),
+        updatedAt: entry.mergedAt || new Date().toISOString(),
+        merged: true,
+        mergedAt: entry.mergedAt || new Date().toISOString(),
+        mergedFilePath: entry.file,
+        videoAvailable: hasVideo,
+      };
+    });
   } else {
     // Prefer direct static /gifts/ and /thumbnails/ URLs whenever merged for instant playback in dev & published builds
     gifts = gifts.map((g) => {
-      const publicThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${g.id}.jpg`);
-      const hasPublicThumb = fs.existsSync(publicThumbPath);
+      const hasMergedFile = Boolean(
+        findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR], `${g.id}.mp4`),
+      );
+      const hasUploadFile = Boolean(findExistingFile([UPLOADS_DIR], g.videoFileName));
+      const hasPublicThumb = Boolean(
+        findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${g.id}.jpg`),
+      );
+      const hasPrivateThumb = Boolean(
+        g.thumbnailFileName && findExistingFile([THUMBNAILS_DIR], g.thumbnailFileName),
+      );
+      const videoUrl = hasMergedFile
+        ? `/gifts/${g.id}.mp4`
+        : hasUploadFile
+          ? `/api/media/videos/${g.videoFileName}`
+          : g.videoUrl;
+      const thumbnailUrl = hasPublicThumb
+        ? `/thumbnails/${g.id}.jpg`
+        : hasPrivateThumb
+          ? `/api/media/thumbnails/${g.thumbnailFileName}`
+          : g.thumbnailUrl;
+
       return {
         ...g,
-        videoUrl: g.merged && g.mergedFilePath ? g.mergedFilePath : g.videoUrl,
-        thumbnailUrl: hasPublicThumb ? `/thumbnails/${g.id}.jpg` : g.thumbnailUrl,
+        videoUrl,
+        thumbnailUrl,
+        videoAvailable: hasMergedFile || hasUploadFile,
       };
     });
   }
@@ -367,24 +484,33 @@ function mergeGiftRecord(
   status: 'merged' | 'duplicate' | 'missing_source';
   entry?: MergedGiftEntry;
 } {
-  if (manifest.some((item) => item.id === gift.id)) {
+  const targetFileName = `${gift.id}.mp4`;
+  const targetPath = resolveSafePath(MERGED_GIFTS_DIR, targetFileName);
+  const existingIdx = manifest.findIndex((item) => item.id === gift.id);
+
+  if (existingIdx !== -1 && fs.existsSync(targetPath)) {
     return {status: 'duplicate'};
   }
 
-  const sourcePath = resolveSafePath(UPLOADS_DIR, gift.videoFileName);
-  if (!fs.existsSync(sourcePath)) {
+  const sourcePath = findExistingFile(
+    [UPLOADS_DIR, MERGED_GIFTS_DIR, DIST_GIFTS_DIR],
+    gift.videoFileName,
+  );
+  if (!sourcePath) {
     return {status: 'missing_source'};
   }
 
-  const targetFileName = `${gift.id}.mp4`;
-  const targetPath = resolveSafePath(MERGED_GIFTS_DIR, targetFileName);
-  fs.copyFileSync(sourcePath, targetPath);
+  if (sourcePath !== targetPath) {
+    fs.copyFileSync(sourcePath, targetPath);
+  }
 
   let mergedThumbnailUrl: string | null = null;
-  if (gift.thumbnailFileName) {
-    const srcThumbPath = resolveSafePath(THUMBNAILS_DIR, gift.thumbnailFileName);
-    if (fs.existsSync(srcThumbPath)) {
-      const dstThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
+  const dstThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
+  if (fs.existsSync(dstThumbPath)) {
+    mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
+  } else if (gift.thumbnailFileName) {
+    const srcThumbPath = findExistingFile([THUMBNAILS_DIR, DIST_THUMBS_DIR], gift.thumbnailFileName);
+    if (srcThumbPath) {
       fs.copyFileSync(srcThumbPath, dstThumbPath);
       mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
     }
@@ -404,7 +530,11 @@ function mergeGiftRecord(
     mergedAt: now,
   };
 
-  manifest.push(entry);
+  if (existingIdx !== -1) {
+    manifest[existingIdx] = entry;
+  } else {
+    manifest.push(entry);
+  }
   gift.merged = true;
   gift.mergedAt = now;
   gift.mergedFilePath = entry.file;
@@ -426,21 +556,55 @@ async function startServer() {
     },
   });
 
-  // Serve merged gifts & thumbnails folders directly
-  app.use(
-    '/gifts',
-    express.static(MERGED_GIFTS_DIR, {
-      acceptRanges: true,
-      maxAge: '7d',
-    }),
-  );
+  // Serve merged gifts with Range support and fallback across public/gifts, dist/gifts, and storage/uploads.
+  // Never fall through to SPA index.html for missing video assets.
+  app.get('/gifts/:filename', (req, res) => {
+    const {filename} = req.params;
+    if (!SAFE_MEDIA_REGEX.test(filename) || !filename.endsWith('.mp4')) {
+      res.status(400).json({error: 'اسم ملف الفيديو غير صالح'});
+      return;
+    }
 
-  app.use(
-    '/thumbnails',
-    express.static(MERGED_THUMBS_DIR, {
-      maxAge: '30d',
-    }),
-  );
+    const filePath = findExistingFile(
+      [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, UPLOADS_DIR],
+      filename,
+    );
+    if (!filePath) {
+      res.status(404).json({error: 'ملف الفيديو غير موجود'});
+      return;
+    }
+
+    streamVideoFile(req, res, filePath);
+  });
+
+  app.use('/gifts', (_req, res) => {
+    res.status(404).json({error: 'ملف الفيديو غير موجود'});
+  });
+
+  // Serve thumbnails with fallback across public/thumbnails, dist/thumbnails, and storage/thumbnails.
+  app.get('/thumbnails/:filename', (req, res) => {
+    const {filename} = req.params;
+    if (!SAFE_MEDIA_REGEX.test(filename) || filename.endsWith('.mp4')) {
+      res.status(400).json({error: 'اسم الصورة المصغرة غير صالح'});
+      return;
+    }
+
+    const filePath = findExistingFile(
+      [MERGED_THUMBS_DIR, DIST_THUMBS_DIR, THUMBNAILS_DIR],
+      filename,
+    );
+    if (!filePath) {
+      res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'public, max-age=2592000');
+    res.sendFile(filePath);
+  });
+
+  app.use('/thumbnails', (_req, res) => {
+    res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
+  });
 
   app.get('/gifts-manifest.json', (_req, res) => {
     const manifest = readManifest();
@@ -456,49 +620,16 @@ async function startServer() {
       return;
     }
 
-    let filePath: string;
-    try {
-      filePath = resolveSafePath(UPLOADS_DIR, filename);
-    } catch {
-      res.status(400).json({error: 'مسار غير مسموح'});
-      return;
-    }
-
-    if (!fs.existsSync(filePath)) {
+    const filePath = findExistingFile(
+      [UPLOADS_DIR, MERGED_GIFTS_DIR, DIST_GIFTS_DIR],
+      filename,
+    );
+    if (!filePath) {
       res.status(404).json({error: 'ملف الفيديو غير موجود'});
       return;
     }
 
-    const stat = fs.statSync(filePath);
-    const fileSize = stat.size;
-    const range = req.headers.range;
-
-    res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'public, max-age=86400');
-
-    if (range) {
-      const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-      if (!match) {
-        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
-        return;
-      }
-      const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-      const end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
-      if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
-        res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
-        return;
-      }
-
-      const chunkSize = end - start + 1;
-      res.status(206);
-      res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-      res.setHeader('Content-Length', String(chunkSize));
-      fs.createReadStream(filePath, {start, end}).pipe(res);
-    } else {
-      res.setHeader('Content-Length', String(fileSize));
-      fs.createReadStream(filePath).pipe(res);
-    }
+    streamVideoFile(req, res, filePath);
   });
 
   // Serve extracted JPEG/PNG/WebP thumbnails
@@ -509,15 +640,11 @@ async function startServer() {
       return;
     }
 
-    let filePath: string;
-    try {
-      filePath = resolveSafePath(THUMBNAILS_DIR, filename);
-    } catch {
-      res.status(400).json({error: 'مسار غير مسموح'});
-      return;
-    }
-
-    if (!fs.existsSync(filePath)) {
+    const filePath = findExistingFile(
+      [THUMBNAILS_DIR, MERGED_THUMBS_DIR, DIST_THUMBS_DIR],
+      filename,
+    );
+    if (!filePath) {
       res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
       return;
     }
@@ -662,6 +789,110 @@ async function startServer() {
     },
   );
 
+  // Relink / restore a missing MP4 video file directly onto an existing Gift ID (DEV ONLY)
+  app.post(
+    '/api/gifts/:id/relink',
+    requireDevMode,
+    upload.single('video'),
+    (req, res) => {
+      const {id} = req.params;
+      const videoFile = req.file;
+      const cleanupTmp = () => safeUnlink(videoFile?.path);
+
+      if (!GIFT_ID_REGEX.test(id)) {
+        cleanupTmp();
+        res.status(400).json({error: 'معرّف الهدية غير صالح'});
+        return;
+      }
+
+      if (!videoFile) {
+        res.status(400).json({error: 'يرجى اختيار ملف فيديو بصيغة MP4'});
+        return;
+      }
+
+      const ext = path.extname(videoFile.originalname).toLowerCase();
+      if (ext !== '.mp4' && videoFile.mimetype !== 'video/mp4') {
+        cleanupTmp();
+        res.status(400).json({error: 'يُسمح برفع ملفات الفيديو بصيغة MP4 فقط'});
+        return;
+      }
+
+      if (!isValidMp4File(videoFile.path)) {
+        cleanupTmp();
+        res.status(400).json({error: 'الملف المرفوع ليس ملف MP4 صالحاً'});
+        return;
+      }
+
+      try {
+        const lib = readLibrary();
+        const gift = lib.gifts.find((g) => g.id === id);
+        if (!gift) {
+          cleanupTmp();
+          res.status(404).json({error: 'الهدية غير موجودة في المكتبة'});
+          return;
+        }
+
+        const videoFileName = `${gift.id}.mp4`;
+        const destUploadPath = resolveSafePath(UPLOADS_DIR, videoFileName);
+        const destMergedPath = resolveSafePath(MERGED_GIFTS_DIR, videoFileName);
+
+        fs.copyFileSync(videoFile.path, destUploadPath);
+        fs.copyFileSync(videoFile.path, destMergedPath);
+        safeUnlink(videoFile.path);
+
+        const parsedDuration = Number(req.body?.duration);
+        if (Number.isFinite(parsedDuration) && parsedDuration > 0 && parsedDuration < 36000) {
+          gift.duration = Number(parsedDuration.toFixed(2));
+        }
+
+        const now = new Date().toISOString();
+        gift.size = videoFile.size;
+        gift.videoFileName = videoFileName;
+        gift.videoUrl = `/gifts/${videoFileName}`;
+        gift.merged = true;
+        gift.mergedAt = gift.mergedAt || now;
+        gift.mergedFilePath = `/gifts/${videoFileName}`;
+        gift.updatedAt = now;
+        gift.videoAvailable = true;
+
+        saveLibrary(lib);
+
+        const manifest = readManifest();
+        const publicThumbExists = Boolean(
+          findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${gift.id}.jpg`),
+        );
+        const entryIdx = manifest.findIndex((m) => m.id === gift.id);
+        const entry: MergedGiftEntry = {
+          id: gift.id,
+          name: gift.name,
+          format: 'mp4',
+          file: `/gifts/${videoFileName}`,
+          thumbnail: publicThumbExists ? `/thumbnails/${gift.id}.jpg` : gift.thumbnailUrl,
+          categoryId: gift.categoryId,
+          size: gift.size,
+          duration: gift.duration,
+          featured: Boolean(gift.featured),
+          mergedAt: gift.mergedAt,
+        };
+        if (entryIdx !== -1) {
+          manifest[entryIdx] = entry;
+        } else {
+          manifest.push(entry);
+        }
+        writeManifest(manifest);
+
+        res.json({
+          message: `تم ربط ودمج ملف الفيديو للهدية ${gift.id} بنجاح`,
+          gift,
+        });
+      } catch (err) {
+        cleanupTmp();
+        console.error('Relink error:', err);
+        res.status(500).json({error: 'حدث خطأ أثناء حفظ ملف الفيديو'});
+      }
+    },
+  );
+
   app.patch('/api/gifts/:id', requireDevMode, (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
@@ -735,6 +966,9 @@ async function startServer() {
         safeUnlink(resolveSafePath(THUMBNAILS_DIR, removed.thumbnailFileName));
       }
       safeUnlink(resolveSafePath(MERGED_GIFTS_DIR, `${removed.id}.mp4`));
+      safeUnlink(resolveSafePath(MERGED_THUMBS_DIR, `${removed.id}.jpg`));
+      safeUnlink(resolveSafePath(DIST_GIFTS_DIR, `${removed.id}.mp4`));
+      safeUnlink(resolveSafePath(DIST_THUMBS_DIR, `${removed.id}.jpg`));
     } catch {
       // Ignore path cleanup errors
     }
@@ -748,6 +982,34 @@ async function startServer() {
     }
 
     res.json({message: `تم حذف الهدية ${removed.id} بنجاح`});
+  });
+
+  // ATOMIC DELETE ALL UPLOADED & MERGED GIFTS (DEV ONLY + CONFIRM PHRASE)
+  app.delete('/api/gifts', requireDevMode, (req, res) => {
+    if (req.body?.confirmPhrase !== 'DELETE_ALL') {
+      res.status(400).json({error: 'يلزم تأكيد الحذف الذري لتنفيذ العملية'});
+      return;
+    }
+
+    const lib = readLibrary();
+    const deletedCount = lib.gifts.length;
+
+    clearDirectoryFiles(UPLOADS_DIR);
+    clearDirectoryFiles(THUMBNAILS_DIR);
+    clearDirectoryFiles(MERGED_GIFTS_DIR);
+    clearDirectoryFiles(MERGED_THUMBS_DIR);
+    clearDirectoryFiles(DIST_GIFTS_DIR);
+    clearDirectoryFiles(DIST_THUMBS_DIR);
+
+    lib.gifts = [];
+    lib.nextSequence = 1;
+    saveLibrary(lib);
+    writeManifest([]);
+
+    res.json({
+      message: `تم الحذف الذري لـ ${deletedCount} هدية وتصفير المكتبة بنجاح`,
+      deletedCount,
+    });
   });
 
   app.post('/api/gifts/:id/merge', requireDevMode, (req, res) => {
@@ -1130,6 +1392,10 @@ async function startServer() {
       next();
     },
   );
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({error: 'نقطة النهاية غير موجودة'});
+  });
 
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {

@@ -1,4 +1,5 @@
 import {Film, Play, Plus} from 'lucide-react';
+import {useEffect, useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
 
 interface HeroSectionProps {
@@ -25,6 +26,7 @@ export function HeroSection({
   onOpenUpload,
 }: HeroSectionProps) {
   const isAr = lang === 'ar';
+  const [videoError, setVideoError] = useState(false);
 
   // Select up to 3 showcase gifts (prioritizing featured Visual Picks, then newest)
   const featuredList = gifts.filter((g) => g.featured);
@@ -32,6 +34,10 @@ export function HeroSection({
   const centerGift = showcasePool[0] ?? null;
   const sideLeftGift = showcasePool[1] ?? null;
   const sideRightGift = showcasePool[2] ?? null;
+
+  useEffect(() => {
+    setVideoError(false);
+  }, [centerGift?.id, centerGift?.videoUrl]);
 
   return (
     <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
@@ -182,16 +188,30 @@ export function HeroSection({
               >
                 {centerGift ? (
                   <>
-                    <video
-                      key={centerGift.id}
-                      src={centerGift.videoUrl}
-                      poster={centerGift.thumbnailUrl || undefined}
-                      autoPlay
-                      muted
-                      loop
-                      playsInline
-                      className="w-full h-full object-cover"
-                    />
+                    {centerGift.videoAvailable !== false && !videoError ? (
+                      <video
+                        key={`${centerGift.id}-${centerGift.videoUrl}`}
+                        src={centerGift.videoUrl}
+                        poster={centerGift.thumbnailUrl || undefined}
+                        autoPlay
+                        muted
+                        loop
+                        playsInline
+                        onError={() => setVideoError(true)}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : centerGift.thumbnailUrl ? (
+                      <img
+                        src={centerGift.thumbnailUrl}
+                        alt={centerGift.name}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#0A1824] via-[#060C16] to-[#04070D]">
+                        <Film className="w-10 h-10 text-[#2DD4BF]/40 mb-2" />
+                        <span className="font-code text-xs text-slate-400">{centerGift.id}</span>
+                      </div>
+                    )}
                     <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/75 to-transparent" />
                     <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/90 via-black/40 to-transparent" />
 

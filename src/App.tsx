@@ -31,6 +31,7 @@ import type {
   ToastMessage,
 } from './types/gift';
 import {
+  atomicDeleteAllGifts,
   createCategory,
   deleteCategory,
   deleteGift,
@@ -332,6 +333,18 @@ export default function App() {
     }
   };
 
+  const handleAtomicDeleteAll = async () => {
+    try {
+      const res = await atomicDeleteAllGifts();
+      setBoxIds([]);
+      setLightboxIndex(null);
+      await refreshLibrary();
+      notify('success', res.message);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'تعذر تنفيذ الحذف الذري');
+    }
+  };
+
   const handleMergeGift = async (gift: Gift) => {
     setMergingIds((prev) => new Set(prev).add(gift.id));
     try {
@@ -598,6 +611,8 @@ export default function App() {
             onRenameCategory={handleRenameCategory}
             onDeleteCategory={handleDeleteCategory}
             onImportBackup={handleImportBackup}
+            onRefreshLibrary={refreshLibrary}
+            onAtomicDeleteAll={handleAtomicDeleteAll}
             onNotify={notify}
           />
         </main>
@@ -911,6 +926,7 @@ export default function App() {
         onChangeIndex={(next) => setLightboxIndex(next)}
         onToggleBox={toggleGiftInBox}
         onMergeGift={handleMergeGift}
+        onOpenDashboard={canShowDashboard ? () => setActiveView('dashboard') : undefined}
         onNotify={notify}
       />
 

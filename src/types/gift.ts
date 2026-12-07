@@ -27,6 +27,7 @@ export interface Gift {
   merged: boolean;
   mergedAt: string | null;
   mergedFilePath: string | null;
+  videoAvailable?: boolean;
 }
 
 export interface MergedGiftEntry {

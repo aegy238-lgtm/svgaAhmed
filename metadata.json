@@ -1,6 +1,8 @@
 {
-  "name": "AHMED GIFT LIBRARY",
-  "description": "منصة أحمد الاحترافية لعرض وإدارة الهدايا المتحركة ودمجها مباشرة داخل الكود البرمجي — UPLOAD • PREVIEW • ORGANIZE • MERGE",
+  "name": "Remix GiftSync Pro",
+  "description": "A professional, streamlined platform for managing, previewing, and integrating animated gifts into your live streaming projects.333",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }
