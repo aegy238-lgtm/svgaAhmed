@@ -198,6 +198,7 @@ export function HeroSection({
                         muted
                         loop
                         playsInline
+                        preload="auto"
                         onError={handleVideoError}
                         className="w-full h-full object-cover"
                       />

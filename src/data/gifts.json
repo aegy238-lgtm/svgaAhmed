@@ -1,7 +1,7 @@
 [
   {
     "id": "GIFT_000001",
-    "name": "Gift Effect #001",
+    "name": "السيف الملكي المرصّع",
     "format": "mp4",
     "file": "/gifts/GIFT_000001.mp4",
     "thumbnail": "/thumbnails/GIFT_000001.jpg",
@@ -9,23 +9,23 @@
     "size": 1335571,
     "duration": 10.07,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
+    "mergedAt": "2026-12-07T21:19:01.000Z"
   },
   {
     "id": "GIFT_000002",
-    "name": "Gift Effect #002",
+    "name": "قلعة اللهب الملكية",
     "format": "mp4",
     "file": "/gifts/GIFT_000002.mp4",
     "thumbnail": "/thumbnails/GIFT_000002.jpg",
-    "categoryId": "animated-gifts",
+    "categoryId": "entry-effects",
     "size": 1016867,
     "duration": 8.06,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
+    "mergedAt": "2026-12-07T21:19:02.000Z"
   },
   {
     "id": "GIFT_000003",
-    "name": "Gift Effect #003",
+    "name": "تنين الظلام والمجلس",
     "format": "mp4",
     "file": "/gifts/GIFT_000003.mp4",
     "thumbnail": "/thumbnails/GIFT_000003.jpg",
@@ -33,11 +33,11 @@
     "size": 809014,
     "duration": 11.26,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
+    "mergedAt": "2026-12-07T21:19:03.000Z"
   },
   {
     "id": "GIFT_000004",
-    "name": "Gift Effect #004",
+    "name": "مجلس القهوة والتنانين",
     "format": "mp4",
     "file": "/gifts/GIFT_000004.mp4",
     "thumbnail": "/thumbnails/GIFT_000004.jpg",
@@ -45,78 +45,30 @@
     "size": 730919,
     "duration": 11.88,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
+    "mergedAt": "2026-12-07T21:19:04.000Z"
   },
   {
     "id": "GIFT_000005",
-    "name": "Gift Effect #005",
+    "name": "قصر الفهد الملكي",
     "format": "mp4",
     "file": "/gifts/GIFT_000005.mp4",
     "thumbnail": "/thumbnails/GIFT_000005.jpg",
-    "categoryId": "animated-gifts",
+    "categoryId": "entry-effects",
     "size": 650387,
     "duration": 10.07,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
+    "mergedAt": "2026-12-07T21:19:05.000Z"
   },
   {
     "id": "GIFT_000006",
-    "name": "Gift Effect #006",
+    "name": "الشيخ الملكي والذهب",
     "format": "mp4",
     "file": "/gifts/GIFT_000006.mp4",
     "thumbnail": "/thumbnails/GIFT_000006.jpg",
-    "categoryId": "animated-gifts",
+    "categoryId": "vip-badges",
     "size": 574682,
     "duration": 6,
     "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
-  },
-  {
-    "id": "GIFT_000007",
-    "name": "Gift Effect #007",
-    "format": "mp4",
-    "file": "/gifts/GIFT_000007.mp4",
-    "thumbnail": "/thumbnails/GIFT_000007.jpg",
-    "categoryId": "animated-gifts",
-    "size": 832249,
-    "duration": 9.75,
-    "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
-  },
-  {
-    "id": "GIFT_000008",
-    "name": "Gift Effect #008",
-    "format": "mp4",
-    "file": "/gifts/GIFT_000008.mp4",
-    "thumbnail": "/thumbnails/GIFT_000008.jpg",
-    "categoryId": "animated-gifts",
-    "size": 1073822,
-    "duration": 10.07,
-    "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
-  },
-  {
-    "id": "GIFT_000009",
-    "name": "Gift Effect #009",
-    "format": "mp4",
-    "file": "/gifts/GIFT_000009.mp4",
-    "thumbnail": "/thumbnails/GIFT_000009.jpg",
-    "categoryId": "animated-gifts",
-    "size": 972458,
-    "duration": 10.07,
-    "featured": true,
-    "mergedAt": "2026-12-07T20:23:47.394Z"
-  },
-  {
-    "id": "GIFT_000010",
-    "name": "Gift Effect #010",
-    "format": "mp4",
-    "file": "/gifts/GIFT_000010.mp4",
-    "thumbnail": "/thumbnails/GIFT_000010.jpg",
-    "categoryId": "animated-gifts",
-    "size": 288052,
-    "duration": 2,
-    "featured": true,
-    "mergedAt": "2026-12-07T21:15:00.000Z"
+    "mergedAt": "2026-12-07T21:19:06.000Z"
   }
 ]

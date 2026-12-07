@@ -552,7 +552,7 @@ function buildLibraryResponse(isDevMode: boolean) {
   // If storage/library.json is empty (e.g. clean published container) but baked manifest has gifts,
   // hydrate directly from gifts-manifest.json with static /gifts/ and /thumbnails/ URLs!
   if (gifts.length === 0 && validManifest.length > 0) {
-    gifts = validManifest.map((entry) => {
+    gifts = [...validManifest].reverse().map((entry) => {
       const hasThumb = Boolean(
         findExistingFile(
           [MERGED_THUMBS_DIR, DIST_THUMBS_DIR, SRC_ASSETS_THUMBS_DIR, THUMBNAILS_DIR],

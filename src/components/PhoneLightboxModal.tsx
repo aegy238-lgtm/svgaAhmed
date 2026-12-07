@@ -265,6 +265,7 @@ export function PhoneLightboxModal({
                   loop
                   muted={isMuted}
                   playsInline
+                  preload="auto"
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
                   onError={handleVideoError}
@@ -317,6 +318,16 @@ export function PhoneLightboxModal({
                 ·
               </span>
               <span>{isAr ? 'ملء الشاشة' : 'Full screen'}</span>
+              {gift.width && gift.height && (
+                <>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                  <span className="font-code" dir="ltr">
+                    {gift.width}×{gift.height}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true" className="text-slate-600">
                 ·
               </span>
