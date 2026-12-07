@@ -1,0 +1,66 @@
+{
+  "nextSequence": 1,
+  "categories": [
+    {
+      "id": "animated-gifts",
+      "name": "الهدايا المتحركة",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "cars",
+      "name": "السيارات",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "entry-effects",
+      "name": "تأثيرات الدخول",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "avatar-frames",
+      "name": "إطارات الصور",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "vip-badges",
+      "name": "شارات VIP",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "level-badges",
+      "name": "شارات المستويات",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "chat-bubbles",
+      "name": "فقاعات المحادثة",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "profile-effects",
+      "name": "تأثيرات الصفحة الشخصية",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "name-frames",
+      "name": "إطارات الأسماء",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    },
+    {
+      "id": "other-gifts",
+      "name": "هدايا أخرى",
+      "isDefault": true,
+      "createdAt": "2026-12-07T19:12:53.991Z"
+    }
+  ],
+  "gifts": []
+}

@@ -1,0 +1,164 @@
+export interface ExtractedVideoInfo {
+  duration: number;
+  width: number;
+  height: number;
+  thumbnailBlob: Blob | null;
+  thumbnailPreviewUrl: string | null;
+}
+
+/**
+ * Extracts duration, dimensions, and a JPEG thumbnail from a local MP4 File
+ * using an offscreen video element + canvas. Never rejects — falls back cleanly.
+ */
+export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+
+    let settled = false;
+    const finish = (info: ExtractedVideoInfo) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      URL.revokeObjectURL(objectUrl);
+      resolve(info);
+    };
+
+    const timer = window.setTimeout(() => {
+      finish({
+        duration: Number.isFinite(video.duration) ? video.duration : 0,
+        width: video.videoWidth || 0,
+        height: video.videoHeight || 0,
+        thumbnailBlob: null,
+        thumbnailPreviewUrl: null,
+      });
+    }, 6000);
+
+    const captureFrame = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const width = video.videoWidth || 640;
+      const height = video.videoHeight || 640;
+
+      try {
+        const maxDim = 480;
+        const scale = Math.min(1, maxDim / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+          return;
+        }
+        ctx.fillStyle = '#080A0F';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        canvas.toBlob(
+          (blob) => {
+            if (!blob) {
+              finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+              return;
+            }
+            const previewUrl = URL.createObjectURL(blob);
+            finish({
+              duration,
+              width,
+              height,
+              thumbnailBlob: blob,
+              thumbnailPreviewUrl: previewUrl,
+            });
+          },
+          'image/jpeg',
+          0.84,
+        );
+      } catch {
+        finish({duration, width, height, thumbnailBlob: null, thumbnailPreviewUrl: null});
+      }
+    };
+
+    video.onloadedmetadata = () => {
+      const duration = Number.isFinite(video.duration) ? video.duration : 0;
+      const seekTarget = duration > 0.6 ? Math.min(duration * 0.25, 1.2) : 0.05;
+      try {
+        video.currentTime = Math.min(seekTarget, Math.max(0, duration - 0.05));
+      } catch {
+        captureFrame();
+      }
+    };
+
+    video.onseeked = () => {
+      captureFrame();
+    };
+
+    video.onerror = () => {
+      finish({duration: 0, width: 0, height: 0, thumbnailBlob: null, thumbnailPreviewUrl: null});
+    };
+
+    video.src = objectUrl;
+  });
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const idx = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+  const val = bytes / 1024 ** idx;
+  return `${val >= 10 || idx === 0 ? val.toFixed(0) : val.toFixed(1)} ${units[idx]}`;
+}
+
+export function formatDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '00:00';
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+export function formatDateArabic(iso: string): string {
+  try {
+    return new Intl.DateTimeFormat('ar-EG', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(new Date(iso));
+  } catch {
+    return iso.slice(0, 10);
+  }
+}
+
+export function cleanFileNameToTitle(fileName: string): string {
+  const withoutExt = fileName.replace(/\.[^/.]+$/, '');
+  return withoutExt.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'هدية جديدة';
+}
+
+export async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
