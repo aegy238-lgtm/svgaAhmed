@@ -106,5 +106,17 @@
     "duration": 10.07,
     "featured": true,
     "mergedAt": "2026-12-07T20:23:47.394Z"
+  },
+  {
+    "id": "GIFT_000010",
+    "name": "Gift Effect #010",
+    "format": "mp4",
+    "file": "/gifts/GIFT_000010.mp4",
+    "thumbnail": "/thumbnails/GIFT_000010.jpg",
+    "categoryId": "animated-gifts",
+    "size": 288052,
+    "duration": 2,
+    "featured": true,
+    "mergedAt": "2026-12-07T21:15:00.000Z"
   }
 ]

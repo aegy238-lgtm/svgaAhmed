@@ -1,5 +1,5 @@
 {
-  "nextSequence": 10,
+  "nextSequence": 11,
   "categories": [
     {
       "id": "animated-gifts",
@@ -73,6 +73,26 @@
     }
   ],
   "gifts": [
+    {
+      "id": "GIFT_000010",
+      "name": "Gift Effect #010",
+      "categoryId": "animated-gifts",
+      "format": "mp4",
+      "size": 288052,
+      "duration": 2,
+      "width": 720,
+      "height": 1280,
+      "featured": true,
+      "videoFileName": "GIFT_000010.mp4",
+      "thumbnailFileName": "GIFT_000010.jpg",
+      "videoUrl": "/gifts/GIFT_000010.mp4",
+      "thumbnailUrl": "/thumbnails/GIFT_000010.jpg",
+      "createdAt": "2026-12-07T21:15:00.000Z",
+      "updatedAt": "2026-12-07T21:15:00.000Z",
+      "merged": true,
+      "mergedAt": "2026-12-07T21:15:00.000Z",
+      "mergedFilePath": "/gifts/GIFT_000010.mp4"
+    },
     {
       "id": "GIFT_000009",
       "name": "Gift Effect #009",
