@@ -170,22 +170,29 @@ export function UploadModal({
           thumbnailBlob: item.thumbnailBlob,
         });
 
+        if (!res?.gift?.id) {
+          throw new Error('لم يرجع الخادم بيانات الهدية بعد الرفع — حاول مرة أخرى');
+        }
+
         let finalGift = res.gift;
         if (autoMerge) {
           try {
-            const mergeRes = await mergeGiftToCode(res.gift.id);
-            finalGift = mergeRes.gift;
-            mergedCount += 1;
+            const mergeRes = await mergeGiftToCode(finalGift.id);
+            if (mergeRes?.gift?.id) {
+              finalGift = mergeRes.gift;
+              mergedCount += 1;
+            }
           } catch {
             // Gift uploaded safely even if merge skipped
           }
         }
 
+        const createdGiftId = finalGift.id;
         uploadedGifts.push(finalGift);
         setQueue((prev) =>
           prev.map((q) =>
             q.localId === item.localId
-              ? {...q, status: 'done', createdGiftId: finalGift.id}
+              ? {...q, status: 'done', createdGiftId}
               : q,
           ),
         );

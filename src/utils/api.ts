@@ -1,20 +1,94 @@
+import bakedManifest from '../data/gifts.json';
 import type {Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
 
+const FALLBACK_CATEGORIES: Category[] = [
+  {id: 'animated-gifts', name: 'الهدايا المتحركة', nameEn: 'Animated Gifts', isDefault: true, createdAt: ''},
+  {id: 'cars', name: 'السيارات', nameEn: 'Cars', isDefault: true, createdAt: ''},
+  {id: 'entry-effects', name: 'تأثيرات الدخول', nameEn: 'Entry Effects', isDefault: true, createdAt: ''},
+  {id: 'avatar-frames', name: 'إطارات الصور', nameEn: 'Avatar Frames', isDefault: true, createdAt: ''},
+  {id: 'vip-badges', name: 'شارات VIP', nameEn: 'VIP Badges', isDefault: true, createdAt: ''},
+  {id: 'level-badges', name: 'شارات المستويات', nameEn: 'Level Badges', isDefault: true, createdAt: ''},
+  {id: 'chat-bubbles', name: 'فقاعات المحادثة', nameEn: 'Chat Bubbles', isDefault: true, createdAt: ''},
+  {id: 'profile-effects', name: 'تأثيرات الصفحة الشخصية', nameEn: 'Profile Effects', isDefault: true, createdAt: ''},
+  {id: 'name-frames', name: 'إطارات الأسماء', nameEn: 'Name Frames', isDefault: true, createdAt: ''},
+  {id: 'other-gifts', name: 'هدايا أخرى', nameEn: 'More', isDefault: true, createdAt: ''},
+];
+
+function buildBakedFallbackLibrary(): LibraryData {
+  const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
+  const gifts: Gift[] = entries
+    .map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      categoryId: entry.categoryId || 'animated-gifts',
+      format: 'mp4' as const,
+      size: entry.size || 0,
+      duration: entry.duration || 0,
+      featured: Boolean(entry.featured),
+      videoFileName: `${entry.id}.mp4`,
+      thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
+      videoUrl: entry.file,
+      thumbnailUrl: entry.thumbnail || null,
+      createdAt: entry.mergedAt || new Date().toISOString(),
+      updatedAt: entry.mergedAt || new Date().toISOString(),
+      merged: true,
+      mergedAt: entry.mergedAt || new Date().toISOString(),
+      mergedFilePath: entry.file,
+    }))
+    .reverse();
+
+  return {
+    isDevMode: false,
+    nextSequence: gifts.length + 1,
+    categories: FALLBACK_CATEGORIES,
+    gifts,
+    manifest: [],
+    stats: {
+      totalGifts: gifts.length,
+      mergedGifts: gifts.length,
+      totalSizeBytes: gifts.reduce((acc, g) => acc + g.size, 0),
+      categoriesCount: FALLBACK_CATEGORIES.length,
+    },
+  };
+}
+
 async function parseJsonResponse<T>(res: Response): Promise<T> {
-  const data = await res.json().catch(() => ({}));
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const rawText = await res.text();
+
+  let data: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+  }
+
   if (!res.ok) {
     const message =
       typeof data?.error === 'string'
         ? data.error
-        : `Request failed with status ${res.status}`;
+        : `فشل الطلب برمز الحالة (${res.status})`;
     throw new Error(message);
   }
+
+  if (!isJson || data === null) {
+    throw new Error('استجابة الخادم غير صالحة (توقع JSON) — يرجى المحاولة مرة أخرى');
+  }
+
   return data as T;
 }
 
 export async function fetchLibrary(): Promise<LibraryData> {
-  const res = await fetch('/api/library', {cache: 'no-store'});
-  return parseJsonResponse<LibraryData>(res);
+  try {
+    const res = await fetch('/api/library', {cache: 'no-store'});
+    return await parseJsonResponse<LibraryData>(res);
+  } catch {
+    // Graceful static-deployment fallback using baked src/data/gifts.json
+    return buildBakedFallbackLibrary();
+  }
 }
 
 export async function uploadGiftFile(params: {

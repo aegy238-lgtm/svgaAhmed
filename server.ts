@@ -18,6 +18,7 @@ const DB_PATH = path.resolve(STORAGE_DIR, 'library.json');
 
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const MERGED_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
+const MERGED_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbnails');
 const PUBLIC_MANIFEST_PATH = path.resolve(PUBLIC_DIR, 'gifts-manifest.json');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_MANIFEST_PATH = path.resolve(SRC_DATA_DIR, 'gifts.json');
@@ -93,6 +94,7 @@ function ensureDirectories() {
     TMP_UPLOAD_DIR,
     PUBLIC_DIR,
     MERGED_GIFTS_DIR,
+    MERGED_THUMBS_DIR,
     SRC_DATA_DIR,
   ]) {
     fs.mkdirSync(dir, {recursive: true});
@@ -306,9 +308,9 @@ function buildLibraryResponse(isDevMode: boolean) {
     saveLibrary(lib);
   }
 
-  // In published mode, if storage/library.json is empty but merged manifest has gifts,
-  // hydrate public showcase directly from public/gifts-manifest.json so published builds always display merged gifts!
-  if (!isDevMode && gifts.length === 0 && manifest.length > 0) {
+  // If storage/library.json is empty (e.g. clean published container) but baked manifest has gifts,
+  // hydrate directly from gifts-manifest.json with static /gifts/ and /thumbnails/ URLs!
+  if (gifts.length === 0 && manifest.length > 0) {
     gifts = manifest.map((entry) => ({
       id: entry.id,
       name: entry.name,
@@ -318,21 +320,26 @@ function buildLibraryResponse(isDevMode: boolean) {
       duration: entry.duration || 0,
       featured: Boolean(entry.featured),
       videoFileName: `${entry.id}.mp4`,
-      thumbnailFileName: null,
+      thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
       videoUrl: entry.file,
-      thumbnailUrl: null,
+      thumbnailUrl: entry.thumbnail || null,
       createdAt: entry.mergedAt || new Date().toISOString(),
       updatedAt: entry.mergedAt || new Date().toISOString(),
       merged: true,
       mergedAt: entry.mergedAt || new Date().toISOString(),
       mergedFilePath: entry.file,
     }));
-  } else if (!isDevMode) {
-    // In published showcase, serve merged video URL when merged for direct static CDN/public access
-    gifts = gifts.map((g) => ({
-      ...g,
-      videoUrl: g.merged && g.mergedFilePath ? g.mergedFilePath : g.videoUrl,
-    }));
+  } else {
+    // Prefer direct static /gifts/ and /thumbnails/ URLs whenever merged for instant playback in dev & published builds
+    gifts = gifts.map((g) => {
+      const publicThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${g.id}.jpg`);
+      const hasPublicThumb = fs.existsSync(publicThumbPath);
+      return {
+        ...g,
+        videoUrl: g.merged && g.mergedFilePath ? g.mergedFilePath : g.videoUrl,
+        thumbnailUrl: hasPublicThumb ? `/thumbnails/${g.id}.jpg` : g.thumbnailUrl,
+      };
+    });
   }
 
   const totalSizeBytes = gifts.reduce((acc, g) => acc + (g.size || 0), 0);
@@ -373,12 +380,23 @@ function mergeGiftRecord(
   const targetPath = resolveSafePath(MERGED_GIFTS_DIR, targetFileName);
   fs.copyFileSync(sourcePath, targetPath);
 
+  let mergedThumbnailUrl: string | null = null;
+  if (gift.thumbnailFileName) {
+    const srcThumbPath = resolveSafePath(THUMBNAILS_DIR, gift.thumbnailFileName);
+    if (fs.existsSync(srcThumbPath)) {
+      const dstThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
+      fs.copyFileSync(srcThumbPath, dstThumbPath);
+      mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
+    }
+  }
+
   const now = new Date().toISOString();
   const entry: MergedGiftEntry = {
     id: gift.id,
     name: gift.name,
     format: 'mp4',
     file: `/gifts/${targetFileName}`,
+    thumbnail: mergedThumbnailUrl,
     categoryId: gift.categoryId,
     size: gift.size,
     duration: gift.duration,
@@ -408,12 +426,19 @@ async function startServer() {
     },
   });
 
-  // Serve merged gifts folder & manifest directly
+  // Serve merged gifts & thumbnails folders directly
   app.use(
     '/gifts',
     express.static(MERGED_GIFTS_DIR, {
       acceptRanges: true,
-      maxAge: '1d',
+      maxAge: '7d',
+    }),
+  );
+
+  app.use(
+    '/thumbnails',
+    express.static(MERGED_THUMBS_DIR, {
+      maxAge: '30d',
     }),
   );
 

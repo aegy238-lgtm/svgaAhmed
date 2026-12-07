@@ -34,6 +34,7 @@ export interface MergedGiftEntry {
   name: string;
   format: 'mp4';
   file: string;
+  thumbnail?: string | null;
   categoryId?: string;
   size?: number;
   duration?: number;
