@@ -1,5 +1,5 @@
 import {Film, Play, Plus} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 
 interface HeroSectionProps {
@@ -26,7 +26,6 @@ export function HeroSection({
   onOpenUpload,
 }: HeroSectionProps) {
   const isAr = lang === 'ar';
-  const [videoError, setVideoError] = useState(false);
 
   // Select up to 3 showcase gifts (prioritizing featured Visual Picks, then newest)
   const featuredList = gifts.filter((g) => g.featured);
@@ -35,9 +34,11 @@ export function HeroSection({
   const sideLeftGift = showcasePool[1] ?? null;
   const sideRightGift = showcasePool[2] ?? null;
 
-  useEffect(() => {
-    setVideoError(false);
-  }, [centerGift?.id, centerGift?.videoUrl]);
+  const {
+    activeSrc: centerVideoSrc,
+    failed: videoError,
+    handleVideoError,
+  } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift)});
 
   return (
     <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
@@ -188,16 +189,16 @@ export function HeroSection({
               >
                 {centerGift ? (
                   <>
-                    {centerGift.videoAvailable !== false && !videoError ? (
+                    {!videoError && centerVideoSrc ? (
                       <video
-                        key={`${centerGift.id}-${centerGift.videoUrl}`}
-                        src={centerGift.videoUrl}
+                        key={`${centerGift.id}-${centerVideoSrc}`}
+                        src={centerVideoSrc}
                         poster={centerGift.thumbnailUrl || undefined}
                         autoPlay
                         muted
                         loop
                         playsInline
-                        onError={() => setVideoError(true)}
+                        onError={handleVideoError}
                         className="w-full h-full object-cover"
                       />
                     ) : centerGift.thumbnailUrl ? (

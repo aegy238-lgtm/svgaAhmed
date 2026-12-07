@@ -4,6 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {createServer as createViteServer} from 'vite';
+import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
 import type {Category, Gift, MergedGiftEntry} from './src/types/gift.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,19 +39,6 @@ interface StoredLibrary {
   categories: Category[];
   gifts: Gift[];
 }
-
-const DEFAULT_CATEGORIES: Omit<Category, 'createdAt'>[] = [
-  {id: 'animated-gifts', name: 'الهدايا المتحركة', nameEn: 'Animated Gifts', isDefault: true},
-  {id: 'cars', name: 'السيارات', nameEn: 'Cars', isDefault: true},
-  {id: 'entry-effects', name: 'تأثيرات الدخول', nameEn: 'Entry Effects', isDefault: true},
-  {id: 'avatar-frames', name: 'إطارات الصور', nameEn: 'Avatar Frames', isDefault: true},
-  {id: 'vip-badges', name: 'شارات VIP', nameEn: 'VIP Badges', isDefault: true},
-  {id: 'level-badges', name: 'شارات المستويات', nameEn: 'Level Badges', isDefault: true},
-  {id: 'chat-bubbles', name: 'فقاعات المحادثة', nameEn: 'Chat Bubbles', isDefault: true},
-  {id: 'profile-effects', name: 'تأثيرات الصفحة الشخصية', nameEn: 'Profile Effects', isDefault: true},
-  {id: 'name-frames', name: 'إطارات الأسماء', nameEn: 'Name Frames', isDefault: true},
-  {id: 'other-gifts', name: 'هدايا أخرى', nameEn: 'More', isDefault: true},
-];
 
 /**
  * Determines whether the incoming request is running on the private Development project.
@@ -479,54 +467,21 @@ function cleanupGiftAssets(
   }
 }
 
-function streamVideoFile(req: express.Request, res: express.Response, filePath: string) {
-  const stat = fs.statSync(filePath);
-  const fileSize = stat.size;
-  const range = req.headers.range;
-
+function streamVideoFile(_req: express.Request, res: express.Response, filePath: string) {
   res.setHeader('Content-Type', 'video/mp4');
   res.setHeader('Accept-Ranges', 'bytes');
   res.setHeader('Cache-Control', 'public, max-age=86400');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
-  if (range) {
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
-    if (!match) {
-      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
-      return;
+  res.sendFile(filePath, (err) => {
+    if (err && !res.headersSent) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        res.status(404).json({error: 'ملف الفيديو غير موجود'});
+      } else {
+        res.status(500).end();
+      }
     }
-    const start = match[1] ? Number.parseInt(match[1], 10) : 0;
-    const end = match[2] ? Math.min(Number.parseInt(match[2], 10), fileSize - 1) : fileSize - 1;
-    if (Number.isNaN(start) || Number.isNaN(end) || start > end || start >= fileSize) {
-      res.status(416).setHeader('Content-Range', `bytes */${fileSize}`).end();
-      return;
-    }
-
-    const chunkSize = end - start + 1;
-    res.status(206);
-    res.setHeader('Content-Range', `bytes ${start}-${end}/${fileSize}`);
-    res.setHeader('Content-Length', String(chunkSize));
-    const stream = fs.createReadStream(filePath, {start, end});
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
-      else res.destroy();
-    });
-    res.on('close', () => stream.destroy());
-    stream.pipe(res);
-  } else {
-    res.setHeader('Content-Length', String(fileSize));
-    if (req.method === 'HEAD') {
-      res.status(200).end();
-      return;
-    }
-    const stream = fs.createReadStream(filePath);
-    stream.on('error', () => {
-      if (!res.headersSent) res.status(500).end();
-      else res.destroy();
-    });
-    res.on('close', () => stream.destroy());
-    stream.pipe(res);
-  }
+  });
 }
 
 function buildLibraryResponse(isDevMode: boolean) {
@@ -1645,6 +1600,9 @@ async function startServer() {
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use(express.static(distDir));
+    app.use('/assets', (_req, res) => {
+      res.status(404).json({error: 'الملف غير موجود'});
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.resolve(distDir, 'index.html'));
     });

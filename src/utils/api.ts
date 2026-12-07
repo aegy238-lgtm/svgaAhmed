@@ -1,19 +1,9 @@
+import {createDefaultCategories} from '../data/defaultCategories';
 import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
 import bakedManifest from '../data/gifts.json';
 import type {Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
 
-const FALLBACK_CATEGORIES: Category[] = [
-  {id: 'animated-gifts', name: 'الهدايا المتحركة', nameEn: 'Animated Gifts', isDefault: true, createdAt: ''},
-  {id: 'cars', name: 'السيارات', nameEn: 'Cars', isDefault: true, createdAt: ''},
-  {id: 'entry-effects', name: 'تأثيرات الدخول', nameEn: 'Entry Effects', isDefault: true, createdAt: ''},
-  {id: 'avatar-frames', name: 'إطارات الصور', nameEn: 'Avatar Frames', isDefault: true, createdAt: ''},
-  {id: 'vip-badges', name: 'شارات VIP', nameEn: 'VIP Badges', isDefault: true, createdAt: ''},
-  {id: 'level-badges', name: 'شارات المستويات', nameEn: 'Level Badges', isDefault: true, createdAt: ''},
-  {id: 'chat-bubbles', name: 'فقاعات المحادثة', nameEn: 'Chat Bubbles', isDefault: true, createdAt: ''},
-  {id: 'profile-effects', name: 'تأثيرات الصفحة الشخصية', nameEn: 'Profile Effects', isDefault: true, createdAt: ''},
-  {id: 'name-frames', name: 'إطارات الأسماء', nameEn: 'Name Frames', isDefault: true, createdAt: ''},
-  {id: 'other-gifts', name: 'هدايا أخرى', nameEn: 'More', isDefault: true, createdAt: ''},
-];
+const FALLBACK_CATEGORIES = createDefaultCategories();
 
 function buildBakedFallbackLibrary(): LibraryData {
   const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
@@ -26,6 +16,10 @@ function buildBakedFallbackLibrary(): LibraryData {
     .map((entry) => {
       const embedded = embeddedById.get(entry.id);
       const videoUrl = embedded?.embeddedVideoUrl || entry.file;
+      const fallbackVideoUrl =
+        embedded?.embeddedVideoUrl && entry.file !== embedded.embeddedVideoUrl
+          ? entry.file
+          : `/gifts/${entry.id}.mp4`;
       const thumbnailUrl = embedded?.embeddedThumbnailUrl || entry.thumbnail || null;
       return {
         id: entry.id,
@@ -38,12 +32,13 @@ function buildBakedFallbackLibrary(): LibraryData {
         videoFileName: `${entry.id}.mp4`,
         thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
         videoUrl,
+        fallbackVideoUrl,
         thumbnailUrl,
         createdAt: entry.mergedAt || new Date().toISOString(),
         updatedAt: entry.mergedAt || new Date().toISOString(),
         merged: true,
         mergedAt: entry.mergedAt || new Date().toISOString(),
-        mergedFilePath: videoUrl,
+        mergedFilePath: entry.file || videoUrl,
         videoAvailable: Boolean(embedded?.embeddedVideoUrl) || undefined,
       };
     })
@@ -110,15 +105,23 @@ export async function fetchLibrary(): Promise<LibraryData> {
       data.gifts = data.gifts.map((gift) => {
         const embedded = embeddedById.get(gift.id);
         if (!embedded) return gift;
-        if (gift.videoAvailable === false || !data.isDevMode) {
+
+        // In published/shared builds, ALWAYS prefer the Vite-bundled asset URL from embeddedGifts.ts
+        // and retain the static /gifts/*.mp4 path as an automatic fallback.
+        if (!data.isDevMode || gift.videoAvailable === false) {
           return {
             ...gift,
-            videoUrl: gift.videoAvailable ? gift.videoUrl : embedded.embeddedVideoUrl,
-            thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
-            videoAvailable: gift.videoAvailable || Boolean(embedded.embeddedVideoUrl),
+            videoUrl: embedded.embeddedVideoUrl || gift.videoUrl,
+            fallbackVideoUrl: gift.videoUrl !== embedded.embeddedVideoUrl ? gift.videoUrl : `/gifts/${gift.id}.mp4`,
+            thumbnailUrl: embedded.embeddedThumbnailUrl || gift.thumbnailUrl,
+            videoAvailable: Boolean(embedded.embeddedVideoUrl) || gift.videoAvailable,
           };
         }
-        return gift;
+
+        return {
+          ...gift,
+          fallbackVideoUrl: embedded.embeddedVideoUrl,
+        };
       });
     }
 

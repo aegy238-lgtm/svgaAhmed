@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 import {copyToClipboard, formatBytes} from '../utils/media';
 
@@ -53,12 +54,18 @@ export function PhoneLightboxModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
-  const [videoError, setVideoError] = useState(false);
 
   const gift =
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
       ? gifts[currentIndex]
       : null;
+
+  const {
+    activeSrc,
+    isRecovering,
+    failed: videoUnavailable,
+    handleVideoError,
+  } = useResilientVideo({gift, enabled: Boolean(gift)});
 
   const hasPrev = currentIndex !== null && currentIndex > 0;
   const hasNext = currentIndex !== null && currentIndex < gifts.length - 1;
@@ -92,8 +99,7 @@ export function PhoneLightboxModal({
   }, [gift, currentIndex, gifts.length, isAr]);
 
   useEffect(() => {
-    setVideoError(false);
-    if (!gift || gift.videoAvailable === false || !videoRef.current) return;
+    if (!gift || !activeSrc || videoUnavailable || !videoRef.current) return;
     const video = videoRef.current;
     video.currentTime = 0;
 
@@ -113,11 +119,9 @@ export function PhoneLightboxModal({
       }
     };
     tryAutoPlay();
-  }, [gift?.id, gift?.videoUrl, gift?.videoAvailable]);
+  }, [gift?.id, activeSrc, videoUnavailable]);
 
   if (!gift || currentIndex === null) return null;
-
-  const videoUnavailable = gift.videoAvailable === false || videoError;
 
   const inBox = boxIds.has(gift.id);
   const isMerging = mergingIds.has(gift.id);
@@ -197,7 +201,23 @@ export function PhoneLightboxModal({
               }}
               className="relative w-full h-full rounded-[33px] overflow-hidden bg-[#04070D] cursor-pointer"
             >
-              {videoUnavailable ? (
+              {isRecovering ? (
+                <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
+                  {gift.thumbnailUrl && (
+                    <img
+                      src={gift.thumbnailUrl}
+                      alt={gift.name}
+                      className="absolute inset-0 w-full h-full object-cover opacity-50"
+                    />
+                  )}
+                  <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
+                    <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
+                    <span className="text-[11px] font-medium text-slate-200">
+                      {isAr ? 'جاري تحميل الفيديو...' : 'Loading video...'}
+                    </span>
+                  </div>
+                </div>
+              ) : videoUnavailable || !activeSrc ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
                   {gift.thumbnailUrl && (
                     <img
@@ -217,8 +237,8 @@ export function PhoneLightboxModal({
                     </p>
                     <p className="text-[11px] text-slate-400 leading-relaxed">
                       {isAr
-                        ? 'ملف الفيديو غير موجود على الخادم حالياً. توجد الصورة المصغرة والبيانات فقط.'
-                        : 'The MP4 asset is not present on the server for this gift.'}
+                        ? 'تعذر تشغيل ملف الفيديو من الخادم حالياً.'
+                        : 'Could not play this MP4 asset from the server.'}
                     </p>
                     {canShowDashboard && onOpenDashboard && (
                       <button
@@ -238,8 +258,8 @@ export function PhoneLightboxModal({
               ) : (
                 <video
                   ref={videoRef}
-                  key={`${gift.id}-${gift.videoUrl}`}
-                  src={gift.videoUrl}
+                  key={`${gift.id}-${activeSrc}`}
+                  src={activeSrc}
                   poster={gift.thumbnailUrl || undefined}
                   autoPlay
                   loop
@@ -247,7 +267,7 @@ export function PhoneLightboxModal({
                   playsInline
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
-                  onError={() => setVideoError(true)}
+                  onError={handleVideoError}
                   className="w-full h-full object-contain bg-[#04070D]"
                 />
               )}

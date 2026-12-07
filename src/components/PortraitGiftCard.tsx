@@ -1,5 +1,6 @@
 import {Check, Film, Play} from 'lucide-react';
 import {useEffect, useState} from 'react';
+import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 
 interface PortraitGiftCardProps {
@@ -25,14 +26,18 @@ export function PortraitGiftCard({
   const [hovered, setHovered] = useState(false);
   const [thumbFailed, setThumbFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
-  const [videoFailed, setVideoFailed] = useState(false);
+
+  const {
+    activeSrc,
+    failed: videoFailed,
+    handleVideoError,
+  } = useResilientVideo({gift, enabled: hovered});
 
   useEffect(() => {
     setVideoReady(false);
-    setVideoFailed(false);
-  }, [gift.id, gift.videoUrl]);
+  }, [gift.id, activeSrc]);
 
-  const canPlayHoverVideo = hovered && gift.videoAvailable !== false && !videoFailed;
+  const canPlayHoverVideo = hovered && !videoFailed && Boolean(activeSrc);
   const showHoverVideo = canPlayHoverVideo && videoReady;
 
   const durationText =
@@ -90,9 +95,10 @@ export function PortraitGiftCard({
         )}
 
         {/* Lazy Single-Card Video on Hover (never plays all videos at once) */}
-        {canPlayHoverVideo && (
+        {canPlayHoverVideo && activeSrc && (
           <video
-            src={gift.videoUrl}
+            key={`${gift.id}-${activeSrc}`}
+            src={activeSrc}
             autoPlay
             muted
             loop
@@ -101,8 +107,8 @@ export function PortraitGiftCard({
             onLoadedData={() => setVideoReady(true)}
             onCanPlay={() => setVideoReady(true)}
             onError={() => {
-              setVideoFailed(true);
               setVideoReady(false);
+              handleVideoError();
             }}
             className={`absolute inset-0 w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
               videoReady ? 'opacity-100' : 'opacity-0'
