@@ -10,7 +10,7 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|gifts/|thumbnails/|thumbs/|gifts-manifest\\.json).*)",
+      "source": "/((?!api/|assets/|gifts/|gifts-parts/|thumbnails/|thumbs/|gifts-manifest\\.json).*)",
       "destination": "/index.html"
     }
   ]

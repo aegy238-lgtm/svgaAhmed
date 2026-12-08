@@ -25,7 +25,6 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import {GIFT_PARTS_INFO, GIFTS_PER_FOLDER_LIMIT} from '../data/embeddedGifts';
 import type {
   AppLanguage,
   Category,
@@ -1633,21 +1632,45 @@ export function DevDashboard({
       )}
 
       {/* TAB 4: LIVE MANIFEST JSON */}
-      {activeTab === 'manifest' && (
+      {activeTab === 'manifest' && (() => {
+        const limitPerFolder = 300;
+        const totalEntries = manifest.length;
+        const numFolders = totalEntries > 0 ? Math.max(1, Math.ceil(totalEntries / limitPerFolder)) : 0;
+        const baseCount = numFolders > 0 ? Math.floor(totalEntries / numFolders) : 0;
+        const remainder = numFolders > 0 ? totalEntries % numFolders : 0;
+        const computedShards: Array<{
+          partId: string;
+          count: number;
+          firstId: string | null;
+          lastId: string | null;
+        }> = [];
+        let offset = 0;
+        for (let i = 0; i < numFolders; i += 1) {
+          const count = baseCount + (i < remainder ? 1 : 0);
+          const slice = manifest.slice(offset, offset + count);
+          computedShards.push({
+            partId: `part-${String(i + 1).padStart(2, '0')}`,
+            count: slice.length,
+            firstId: slice[0]?.id ?? null,
+            lastId: slice[slice.length - 1]?.id ?? null,
+          });
+          offset += count;
+        }
+        return (
         <div className="space-y-4">
           <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold text-white">
                 {isAr
-                  ? `تقسيم الكود المتناسق (${GIFT_PARTS_INFO.length} فولدرات · حد أقصى ${GIFTS_PER_FOLDER_LIMIT} لكل فولدر)`
-                  : `Balanced Code Shards (${GIFT_PARTS_INFO.length} folders · max ${GIFTS_PER_FOLDER_LIMIT}/folder)`}
+                  ? `تقسيم الكود المتناسق (${computedShards.length} فولدرات · حد أقصى ${limitPerFolder} لكل فولدر)`
+                  : `Balanced Code Shards (${computedShards.length} folders · max ${limitPerFolder}/folder)`}
               </p>
               <span className="font-code text-[11px] text-[#5EEAD4]">
                 src/data/gift-parts/
               </span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {GIFT_PARTS_INFO.map((shard) => (
+              {computedShards.map((shard) => (
                 <div
                   key={shard.partId}
                   className="rounded-lg bg-[#05080F] border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3"
@@ -1659,7 +1682,7 @@ export function DevDashboard({
                     <p className="font-code text-[10px] text-slate-400 truncate mt-0.5" dir="ltr">
                       {shard.firstId && shard.lastId
                         ? `${shard.firstId} → ${shard.lastId}`
-                        : shard.folderPath}
+                        : `src/data/gift-parts/${shard.partId}`}
                     </p>
                   </div>
                   <span className="font-code text-xs font-bold text-white bg-white/[0.06] px-2 py-1 rounded-md shrink-0 tabular-nums">
@@ -1700,7 +1723,8 @@ export function DevDashboard({
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Atomic Delete Confirmation Modal */}
       {atomicModalOpen && (
