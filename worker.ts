@@ -157,7 +157,10 @@ export default {
         const targetUrl = isExternal ? entry.file : resolveCdnUrl(localPath, cdnBaseUrl);
         const upstream =
           isExternal || /^https?:\/\//i.test(targetUrl)
-            ? await fetch(targetUrl, {headers: {'User-Agent': 'Mozilla/5.0'}})
+            ? await fetch(targetUrl, {
+                method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+                headers: {'User-Agent': 'Mozilla/5.0'},
+              })
             : await env.ASSETS.fetch(new Request(new URL(targetUrl, request.url)));
         if (!upstream.ok) {
           return new Response(JSON.stringify({error: 'تعذر تحميل ملف الفيديو'}), {
@@ -168,6 +171,7 @@ export default {
         const headers = new Headers(upstream.headers);
         headers.set('Content-Type', 'video/mp4');
         headers.set('Content-Disposition', `attachment; filename="${giftId}.mp4"`);
+        headers.set('Cache-Control', 'public, max-age=3600');
         headers.set('X-Content-Type-Options', 'nosniff');
         return new Response(request.method === 'HEAD' ? null : upstream.body, {
           status: 200,

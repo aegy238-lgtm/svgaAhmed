@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Code2,
   Copy,
+  Download,
   Loader2,
   Pause,
   Play,
@@ -17,6 +18,12 @@ import {useEffect, useRef, useState} from 'react';
 import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {
+  downloadGiftMp4,
+  getGiftBackendDownloadUrl,
+  isDownloadProxyKnownAvailable,
+  probeBackendDownloadSupport,
+} from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
 
 interface PhoneLightboxModalProps {
@@ -55,11 +62,17 @@ export function PhoneLightboxModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
 
   const gift =
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
       ? gifts[currentIndex]
       : null;
+
+  useEffect(() => {
+    if (!gift) return;
+    probeBackendDownloadSupport(gift.id).then(setProxyReady);
+  }, [gift?.id]);
 
   const giftThumb = useGiftThumbnail(gift);
 
@@ -384,25 +397,57 @@ export function PhoneLightboxModal({
             </button>
           </div>
 
-          {/* Signature Primary Gradient CTA matching Request button in 00:19 */}
-          <button
-            type="button"
-            onClick={() => onToggleBox(gift)}
-            className={`w-full h-12 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              inBox
-                ? 'bg-[#2DD4BF]/18 border border-[#2DD4BF]/55 text-[#5EEAD4]'
-                : 'accent-gradient-bg text-[#04120F] shadow-[0_10px_30px_rgba(45,212,191,0.24)]'
-            }`}
-          >
-            {inBox ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>{isAr ? 'موجودة في صندوق الهدايا' : 'Added to Gift Box'}</span>
-              </>
+          {/* Signature Primary Gradient CTA + Direct Download MP4 */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onToggleBox(gift)}
+              className={`w-full h-11 sm:h-12 rounded-xl text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                inBox
+                  ? 'bg-[#2DD4BF]/18 border border-[#2DD4BF]/55 text-[#5EEAD4]'
+                  : 'accent-gradient-bg text-[#04120F] shadow-[0_10px_30px_rgba(45,212,191,0.24)]'
+              }`}
+            >
+              {inBox ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>{isAr ? 'في الصندوق' : 'In Gift Box'}</span>
+                </>
+              ) : (
+                <span>{isAr ? 'إضافة للصندوق' : 'Add to Box'}</span>
+              )}
+            </button>
+
+            {proxyReady ? (
+              <a
+                href={getGiftBackendDownloadUrl(gift.id)}
+                download={`${gift.id}.mp4`}
+                onClick={() => {
+                  onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`);
+                }}
+                className="w-full h-11 sm:h-12 rounded-xl bg-white/[0.07] hover:bg-[#2DD4BF]/18 border border-white/[0.14] hover:border-[#2DD4BF]/50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#2DD4BF]" />
+                <span>{isAr ? 'تنزيل الفيديو' : 'Download MP4'}</span>
+              </a>
             ) : (
-              <span>{isAr ? 'إضافة لصندوق الهدايا' : 'Add to Gift Box'}</span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await downloadGiftMp4(gift);
+                    onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`);
+                  } catch {
+                    onNotify('error', isAr ? `تعذر تنزيل ${gift.id}` : `Failed to download ${gift.id}`);
+                  }
+                }}
+                className="w-full h-11 sm:h-12 rounded-xl bg-white/[0.07] hover:bg-[#2DD4BF]/18 border border-white/[0.14] hover:border-[#2DD4BF]/50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 text-[#2DD4BF]" />
+                <span>{isAr ? 'تنزيل الفيديو' : 'Download MP4'}</span>
+              </button>
             )}
-          </button>
+          </div>
 
           {/* Compact Circular Utility Controls matching bottom icons in 00:24 */}
           <div className="flex items-center justify-center gap-3">

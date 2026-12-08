@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import multer from 'multer';
@@ -1071,11 +1072,12 @@ async function startServer() {
 
     try {
       const upstream = await fetch(candidateUrl, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
         headers: {'User-Agent': 'Mozilla/5.0'},
         signal: controller.signal,
       });
 
-      if (!upstream.ok || !upstream.body) {
+      if (!upstream.ok) {
         clearTimeout(timer);
         if (!res.headersSent) {
           res.status(502).json({error: 'تعذر جلب ملف الفيديو من المصدر'});
@@ -1090,6 +1092,20 @@ async function startServer() {
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (contentLength) {
         res.setHeader('Content-Length', contentLength);
+      }
+
+      if (req.method === 'HEAD') {
+        clearTimeout(timer);
+        res.status(200).end();
+        return;
+      }
+
+      if (!upstream.body) {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).json({error: 'تعذر جلب ملف الفيديو من المصدر'});
+        }
+        return;
       }
 
       const nodeStream = Readable.fromWeb(
@@ -1299,6 +1315,42 @@ async function startServer() {
       try {
         const lib = readLibrary();
         const manifest = readManifest();
+
+        // Permanent anti-duplication check by SHA-256 hash of uploaded MP4
+        const uploadedHash = crypto
+          .createHash('sha256')
+          .update(fs.readFileSync(videoFile.path))
+          .digest('hex');
+
+        const existingByHash = lib.gifts.find((g) => {
+          if (g.fileHash && g.fileHash === uploadedHash) return true;
+          if (g.sourceType !== 'external' && (g.originalSize === videoFile.size || g.size === videoFile.size)) {
+            const existingFile = findValidGiftVideo(g.id, g.videoFileName);
+            if (existingFile) {
+              try {
+                const h = crypto
+                  .createHash('sha256')
+                  .update(fs.readFileSync(existingFile))
+                  .digest('hex');
+                if (h === uploadedHash) return true;
+              } catch {
+                // ignore read error
+              }
+            }
+          }
+          return false;
+        });
+
+        if (existingByHash) {
+          cleanupTmp();
+          res.status(409).json({
+            error: `التكرار غير مسموح: هذا الفيديو مرفوع بالفعل برقم ${existingByHash.id}`,
+            duplicate: true,
+            existingId: existingByHash.id,
+          });
+          return;
+        }
+
         const id = allocateNextGiftId(lib, manifest);
 
         const defaultName =
@@ -1406,6 +1458,7 @@ async function startServer() {
           merged: false,
           mergedAt: null,
           mergedFilePath: null,
+          fileHash: uploadedHash,
         };
 
         lib.gifts.unshift(gift);
@@ -1893,6 +1946,32 @@ async function startServer() {
     };
   }
 
+  const canonicalGiftUrlKey = (raw: string): string => {
+    try {
+      const u = new URL(raw.trim());
+      return u.toString();
+    } catch {
+      return raw.trim();
+    }
+  };
+
+  const buildExistingUrlIndex = (lib: StoredLibrary, manifest: MergedGiftEntry[]) => {
+    const map = new Map<string, string>();
+    for (const g of lib.gifts) {
+      for (const candidate of [g.externalVideoUrl, g.videoUrl, g.mergedFilePath]) {
+        if (candidate && /^https?:\/\//i.test(candidate)) {
+          map.set(canonicalGiftUrlKey(candidate), g.id);
+        }
+      }
+    }
+    for (const m of manifest) {
+      if (m.file && /^https?:\/\//i.test(m.file) && !map.has(canonicalGiftUrlKey(m.file))) {
+        map.set(canonicalGiftUrlKey(m.file), m.id);
+      }
+    }
+    return map;
+  };
+
   // ADD EXTERNAL VIDEO URL GIFT (DEV ONLY — zero disk weight, streams directly from external link)
   app.post('/api/gifts/from-url', requireDevMode, async (req, res) => {
     const rawUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
@@ -1909,6 +1988,18 @@ async function startServer() {
 
     const lib = readLibrary();
     const manifest = readManifest();
+    const existingUrlMap = buildExistingUrlIndex(lib, manifest);
+    const canonUrl = canonicalGiftUrlKey(parsedUrl.toString());
+    const duplicateId = existingUrlMap.get(canonUrl);
+    if (duplicateId) {
+      res.status(409).json({
+        error: `التكرار غير مسموح: هذا الرابط مضاف بالفعل برقم ${duplicateId}`,
+        duplicate: true,
+        existingId: duplicateId,
+      });
+      return;
+    }
+
     const id = allocateNextGiftId(lib, manifest);
 
     const requestedCategoryId =
@@ -1946,7 +2037,7 @@ async function startServer() {
     });
   });
 
-  // BATCH ADD UP TO 50 EXTERNAL URL GIFTS AT ONCE (DEV ONLY)
+  // BATCH ADD UP TO 50 EXTERNAL URL GIFTS AT ONCE (DEV ONLY — permanent no-duplication guard)
   app.post('/api/gifts/from-urls-batch', requireDevMode, async (req, res) => {
     const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
     if (rawItems.length === 0) {
@@ -1962,6 +2053,8 @@ async function startServer() {
     const manifest = readManifest();
     const defaultCategoryId = lib.categories[0]?.id ?? 'animated-gifts';
     const validCategories = new Set(lib.categories.map((c) => c.id));
+    const existingUrlMap = buildExistingUrlIndex(lib, manifest);
+    const seenInBatch = new Set<string>();
 
     interface PreparedBatchItem {
       index: number;
@@ -1976,6 +2069,7 @@ async function startServer() {
 
     const prepared: PreparedBatchItem[] = [];
     const failed: Array<{index: number; videoUrl: string; error: string}> = [];
+    let duplicateCount = 0;
 
     for (let i = 0; i < rawItems.length; i += 1) {
       const row = rawItems[i] as Record<string, unknown>;
@@ -1985,6 +2079,28 @@ async function startServer() {
         if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
           throw new Error('Invalid protocol');
         }
+        const canonUrl = canonicalGiftUrlKey(parsed.toString());
+        const existingId = existingUrlMap.get(canonUrl);
+        if (existingId) {
+          duplicateCount += 1;
+          failed.push({
+            index: i,
+            videoUrl: rawUrl,
+            error: `التكرار غير مسموح: الرابط مضاف بالفعل برقم ${existingId}`,
+          });
+          continue;
+        }
+        if (seenInBatch.has(canonUrl)) {
+          duplicateCount += 1;
+          failed.push({
+            index: i,
+            videoUrl: rawUrl,
+            error: 'التكرار غير مسموح: رابط مكرر داخل نفس الدفعة',
+          });
+          continue;
+        }
+        seenInBatch.add(canonUrl);
+
         const catId =
           typeof row?.categoryId === 'string' && validCategories.has(row.categoryId)
             ? row.categoryId
@@ -2010,8 +2126,11 @@ async function startServer() {
     }
 
     if (prepared.length === 0) {
-      res.status(400).json({
-        error: 'لم يتم العثور على أي روابط صالحة للحفظ',
+      res.status(duplicateCount > 0 ? 409 : 400).json({
+        error:
+          duplicateCount > 0
+            ? `التكرار غير مسموح: جميع الروابط (${duplicateCount}) مرفوعة مسبقاً أو مكررة`
+            : 'لم يتم العثور على أي روابط صالحة للحفظ',
         failed,
       });
       return;
@@ -2057,7 +2176,8 @@ async function startServer() {
     res.status(201).json({
       message:
         `تم حفظ ${createdGifts.length} هدية عبر الروابط بنجاح` +
-        (mergedCount > 0 ? ` ودمجها في الكود (${mergedCount})` : ''),
+        (mergedCount > 0 ? ` ودمجها في الكود (${mergedCount})` : '') +
+        (duplicateCount > 0 ? ` (تم منع ${duplicateCount} رابط مكرر)` : ''),
       gifts: createdGifts,
       mergedCount,
       failed,

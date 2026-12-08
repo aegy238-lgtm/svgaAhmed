@@ -56,6 +56,7 @@ import {
   updateFolderLink,
   updateGift,
 } from './utils/api';
+import {probeBackendDownloadSupport} from './utils/download';
 
 const ITEMS_PER_PAGE = 24;
 const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
@@ -210,6 +211,9 @@ export default function App() {
       const data = await fetchLibrary();
       setLibrary(data);
       setLoadError(null);
+      if (data.gifts.length > 0) {
+        void probeBackendDownloadSupport(data.gifts[0].id);
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر تحميل المكتبة');
     } finally {
@@ -545,132 +549,157 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9] overflow-x-clip">
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
-        {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
-          {activeView === 'showcase' && (
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-1.5 sm:p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
-              aria-label={isAr ? 'فتح التصنيفات' : 'Open categories'}
-            >
-              <Menu className="w-5 h-5" />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveView('showcase');
-              window.scrollTo({top: 0, behavior: 'smooth'});
-            }}
-            className="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
-          >
-            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shadow-[0_0_20px_rgba(45,212,191,0.3)] shrink-0">
-              <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4]" />
-            </span>
-            <span className="font-brand text-sm sm:text-lg font-extrabold tracking-wide text-white">
-              AHMED <span className="text-[#2DD4BF]">EFFECTS</span>
-            </span>
-          </button>
-        </div>
-
-        {/* Zone 2: Clean Single-Line Nav Links */}
-        <nav className="hidden md:flex items-center gap-7 text-xs sm:text-[13px] font-medium text-slate-300">
-          <button
-            type="button"
-            onClick={() => scrollToSection('visual-picks')}
-            className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isAr ? 'المختارات المميزة' : 'Visual picks'}
-          </button>
-          <button
-            type="button"
-            onClick={() => scrollToSection('gallery')}
-            className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {isAr ? 'المعرض' : 'Gallery'}
-          </button>
-
-          {/* DEV-ONLY DASHBOARD NAV LINK — completely absent in published builds */}
-          {canShowDashboard && (
-            <button
-              type="button"
-              onClick={() =>
-                setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
-              }
-              className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'dashboard'
-                  ? 'text-[#2DD4BF] font-bold'
-                  : 'text-[#5EEAD4]/85 hover:text-[#5EEAD4]'
-              }`}
-            >
-              <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
-            </button>
-          )}
-        </nav>
-
-        {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-          {canShowDashboard && (
-            <button
-              type="button"
-              onClick={() =>
-                setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
-              }
-              className="md:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <LayoutDashboard className="w-3.5 h-3.5" />
-              <span>{isAr ? 'تحكم' : 'Dev'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setIdSearchOpen(true)}
-            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/35 hover:border-[#2DD4BF]/60 text-[#5EEAD4] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-            aria-label={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
-            title={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
-          >
-            <Search className="w-3.5 h-3.5 shrink-0" />
-            <span className="text-[11px] sm:text-xs font-semibold">
-              <span className="sm:hidden">{isAr ? 'بحث ID' : 'IDs'}</span>
-              <span className="hidden sm:inline">
-                {isAr ? 'بحث بالـ ID وتنزيل' : 'ID Search & Save'}
-              </span>
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
-            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] sm:text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-            title={isAr ? 'Switch to English' : 'التبديل للعربية'}
-          >
-            <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span className="font-code">{isAr ? 'EN' : 'AR'}</span>
-          </button>
-
-          {/* Gift Box Icon Button (صندوق الهدايا) */}
-          <button
-            type="button"
-            onClick={() => setGiftBoxOpen(true)}
-            className="relative h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.05] hover:bg-[#2DD4BF]/15 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-white inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap cursor-pointer"
-            aria-label={isAr ? 'فتح صندوق الهدايا' : 'Open Gift Box'}
-          >
-            <GiftIcon className="w-4 h-4 text-[#2DD4BF]" />
-            <span className="hidden sm:inline text-xs font-semibold">
-              {isAr ? 'صندوق الهدايا' : 'Gift Box'}
-            </span>
-            {selectedBoxGifts.length > 0 && (
-              <span className="font-code text-[11px] font-bold px-1.5 py-0.5 rounded-md accent-gradient-bg text-[#04120F] tabular-nums leading-none">
-                {selectedBoxGifts.length}
-              </span>
+      <header className="sticky top-0 z-30 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06]">
+        <div className="h-12 sm:h-16 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-6">
+          {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
+            {activeView === 'showcase' && (
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(true)}
+                className="lg:hidden p-1.5 sm:p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
+                aria-label={isAr ? 'فتح التصنيفات' : 'Open categories'}
+              >
+                <Menu className="w-4 h-4 sm:w-5 sm:h-5" />
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveView('showcase');
+                window.scrollTo({top: 0, behavior: 'smooth'});
+              }}
+              className="inline-flex items-center gap-1.5 sm:gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
+            >
+              <span className="w-6 h-6 sm:w-8 sm:h-8 rounded-md sm:rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shadow-[0_0_20px_rgba(45,212,191,0.3)] shrink-0">
+                <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4]" />
+              </span>
+              <span className="font-brand text-xs sm:text-lg font-extrabold tracking-wide text-white">
+                AHMED <span className="text-[#2DD4BF]">EFFECTS</span>
+              </span>
+            </button>
+          </div>
+
+          {/* Zone 2: Clean Single-Line Nav Links (Desktop & Tablet) */}
+          <nav className="hidden md:flex items-center gap-7 text-xs sm:text-[13px] font-medium text-slate-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection('visual-picks')}
+              className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isAr ? 'المختارات المميزة' : 'Visual picks'}
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection('gallery')}
+              className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {isAr ? 'المعرض' : 'Gallery'}
+            </button>
+
+            {/* DEV-ONLY DASHBOARD NAV LINK — completely absent in published builds */}
+            {canShowDashboard && (
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+                }
+                className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'dashboard'
+                    ? 'text-[#2DD4BF] font-bold'
+                    : 'text-[#5EEAD4]/85 hover:text-[#5EEAD4]'
+                }`}
+              >
+                <LayoutDashboard className="w-3.5 h-3.5" />
+                <span>{isAr ? 'لوحة التحكم' : 'Dashboard'}</span>
+              </button>
+            )}
+          </nav>
+
+          {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+            {canShowDashboard && (
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+                }
+                className="md:hidden h-7 sm:h-9 px-1.5 sm:px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[10px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <LayoutDashboard className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+                <span>{isAr ? 'تحكم' : 'Dev'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setIdSearchOpen(true)}
+              className="h-7 sm:h-9 px-2 sm:px-3 rounded-lg bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/35 hover:border-[#2DD4BF]/60 text-[#5EEAD4] inline-flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              aria-label={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
+              title={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
+            >
+              <Search className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="text-[10px] sm:text-xs font-semibold">
+                <span className="sm:hidden">{isAr ? 'بحث ID' : 'IDs'}</span>
+                <span className="hidden sm:inline">
+                  {isAr ? 'بحث بالـ ID وتنزيل' : 'ID Search & Save'}
+                </span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+              className="h-7 sm:h-9 px-1.5 sm:px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[10px] sm:text-xs font-semibold text-slate-200 inline-flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              title={isAr ? 'Switch to English' : 'التبديل للعربية'}
+            >
+              <Globe className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-[#2DD4BF]" />
+              <span className="font-code">{isAr ? 'EN' : 'AR'}</span>
+            </button>
+
+            {/* Gift Box Icon Button (صندوق الهدايا) */}
+            <button
+              type="button"
+              onClick={() => setGiftBoxOpen(true)}
+              className="relative h-7 sm:h-9 px-2 sm:px-3 rounded-lg bg-white/[0.05] hover:bg-[#2DD4BF]/15 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-white inline-flex items-center gap-1 sm:gap-2 transition-colors whitespace-nowrap cursor-pointer"
+              aria-label={isAr ? 'فتح صندوق الهدايا' : 'Open Gift Box'}
+            >
+              <GiftIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#2DD4BF]" />
+              <span className="text-[10px] sm:text-xs font-semibold">
+                {isAr ? 'صندوق الهدايا' : 'Gift Box'}
+              </span>
+              {selectedBoxGifts.length > 0 && (
+                <span className="font-code text-[10px] sm:text-[11px] font-bold px-1 sm:px-1.5 py-0.5 rounded-md accent-gradient-bg text-[#04120F] tabular-nums leading-none">
+                  {selectedBoxGifts.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
+
+        {/* Mobile Quick Nav Strip matching the Desktop header links */}
+        {activeView === 'showcase' && (
+          <nav className="md:hidden h-8 px-3 border-t border-white/[0.05] bg-[#060A13]/95 flex items-center justify-center gap-6 text-[11px] font-medium text-slate-300">
+            <button
+              type="button"
+              onClick={() => scrollToSection('visual-picks')}
+              className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {isAr ? 'المختارات المميزة' : 'Visual picks'}
+            </button>
+            <span className="text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={() => scrollToSection('gallery')}
+              className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {isAr ? 'المعرض' : 'Gallery'}
+            </button>
+          </nav>
+        )}
       </header>
 
       {/* Main Content */}
@@ -678,8 +707,8 @@ export default function App() {
         <div className="flex-1 flex items-center justify-center p-10">
           <div className="space-y-4 w-full max-w-5xl">
             <div className="h-64 rounded-2xl bg-[#0A101B] animate-pulse" />
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-4">
-              {Array.from({length: 6}).map((_, i) => (
+            <div className="grid grid-cols-4 md:grid-cols-6 gap-2 sm:gap-4">
+              {Array.from({length: 8}).map((_, i) => (
                 <div
                   key={i}
                   className="aspect-[9/14] rounded-xl bg-[#0A101B] animate-pulse"
@@ -798,29 +827,29 @@ export default function App() {
             />
 
             {/* 3. THE COLLECTION — GALLERY */}
-            <section id="gallery" className="flex-1 py-8 sm:py-14">
-              <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-10 space-y-5 sm:space-y-6">
+            <section id="gallery" className="flex-1 py-6 sm:py-14">
+              <div className="max-w-[1360px] mx-auto px-3 sm:px-8 lg:px-10 space-y-4 sm:space-y-6">
                 {/* Gallery Title Row */}
                 <div className="flex items-end justify-between gap-4">
                   <div>
-                    <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/80">
+                    <p className="text-[10px] sm:text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/80">
                       {isAr ? 'المجموعة الكاملة' : 'THE COLLECTION'}
                     </p>
-                    <h2 className="font-brand text-2xl sm:text-4xl font-bold text-white mt-1 tracking-tight">
+                    <h2 className="font-brand text-xl sm:text-4xl font-bold text-white mt-0.5 sm:mt-1 tracking-tight">
                       {isAr ? 'المعرض' : 'Gallery'}
                     </h2>
                   </div>
-                  <span className="font-code text-sm text-slate-400 tabular-nums" dir="ltr">
+                  <span className="font-code text-xs sm:text-sm text-slate-400 tabular-nums" dir="ltr">
                     #{filteredGifts.length}
                   </span>
                 </div>
 
                 {/* Mobile Quick Category Switcher (visible on mobile/tablet so categories stay one tap away) */}
-                <div className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                <div className="lg:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
                   <button
                     type="button"
                     onClick={() => setSelectedCategoryId('all')}
-                    className={`h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                    className={`h-8 px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                       selectedCategoryId === 'all'
                         ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#5EEAD4]'
                         : 'bg-[#0A101B] border-white/[0.08] text-slate-300'
@@ -838,7 +867,7 @@ export default function App() {
                         key={cat.id}
                         type="button"
                         onClick={() => setSelectedCategoryId(cat.id)}
-                        className={`h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                        className={`h-8 px-3 rounded-lg text-[11px] font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#5EEAD4]'
                             : 'bg-[#0A101B] border-white/[0.08] text-slate-300'
@@ -851,9 +880,9 @@ export default function App() {
                 </div>
 
                 {/* Search Input + Compact Filters */}
-                <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5 sm:gap-3">
+                <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2 sm:gap-3">
                   <div className="relative flex-1 md:max-w-md">
-                    <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <Search className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-500 absolute start-3 sm:start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="search"
                       value={searchQuery}
@@ -861,15 +890,15 @@ export default function App() {
                       placeholder={
                         isAr ? 'ابحث بالكود أو اسم الهدية...' : 'Search code or name...'
                       }
-                      className="w-full h-10 ps-10 pe-4 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/55 transition-colors"
+                      className="w-full h-9 sm:h-10 ps-9 sm:ps-10 pe-3 sm:pe-4 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/55 transition-colors"
                     />
                   </div>
 
-                  <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
                     <select
                       value={sizeFilter}
                       onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
-                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-9 sm:h-10 px-1.5 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[10px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'الحجم' : 'Size'}
                     >
                       <option value="all">{isAr ? 'الحجم: الكل' : 'Size: All'}</option>
@@ -881,7 +910,7 @@ export default function App() {
                     <select
                       value={durationFilter}
                       onChange={(e) => setDurationFilter(e.target.value as DurationFilter)}
-                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-9 sm:h-10 px-1.5 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[10px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'المدة' : 'Duration'}
                     >
                       <option value="all">{isAr ? 'المدة: الكل' : 'Duration: All'}</option>
@@ -893,7 +922,7 @@ export default function App() {
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value as SortOption)}
-                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-9 sm:h-10 px-1.5 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[10px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'الترتيب' : 'Sort'}
                     >
                       <option value="newest">{isAr ? 'الأحدث' : 'Newest'}</option>
@@ -986,7 +1015,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3 sm:gap-4">
+                    <div className="grid grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1.5 sm:gap-4">
                       {pageGifts.map((gift) => (
                         <PortraitGiftCard
                           key={gift.id}
@@ -1141,6 +1170,7 @@ export default function App() {
           <UploadModal
             isOpen={uploadOpen}
             categories={categories}
+            existingGifts={gifts}
             defaultCategoryId={selectedCategoryId}
             onClose={() => setUploadOpen(false)}
             onCompleted={async (uploadedGifts, mergedCount) => {
@@ -1183,21 +1213,21 @@ export default function App() {
       />
 
       {/* Bottom-Left Floating Stack: Folders Button DIRECTLY ABOVE WhatsApp Button */}
-      <div className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2.5 sm:gap-3">
+      <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2 sm:gap-3">
         {/* Floating Folders Download & Preview Button (above WhatsApp) */}
         <button
           type="button"
           onClick={() => setFoldersModalOpen(true)}
           aria-label={isAr ? 'مجلدات التنزيل والمعاينة' : 'Download Folders Menu'}
           title={isAr ? 'مجلدات التنزيل والمعاينة' : 'Download Folders Menu'}
-          className="group relative flex items-center gap-2 h-11 sm:h-12 px-3 sm:px-4 rounded-full accent-gradient-bg text-[#04120F] shadow-[0_10px_28px_rgba(45,212,191,0.38)] hover:shadow-[0_12px_34px_rgba(45,212,191,0.55)] hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer"
+          className="group relative flex items-center gap-1.5 sm:gap-2 h-9 sm:h-12 px-2.5 sm:px-4 rounded-full accent-gradient-bg text-[#04120F] shadow-[0_10px_28px_rgba(45,212,191,0.38)] hover:shadow-[0_12px_34px_rgba(45,212,191,0.55)] hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer"
         >
-          <FolderDown className="w-5 h-5 sm:w-5 sm:h-5 shrink-0 stroke-[2.2]" />
-          <span className="hidden sm:inline text-xs font-extrabold tracking-wide">
+          <FolderDown className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 stroke-[2.2]" />
+          <span className="text-[11px] sm:text-xs font-extrabold tracking-wide">
             {isAr ? 'الفولدرات' : 'Folders'}
           </span>
           {folders.length > 0 && (
-            <span className="font-code text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#04120F]/90 text-[#5EEAD4] tabular-nums leading-none">
+            <span className="font-code text-[10px] sm:text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#04120F]/90 text-[#5EEAD4] tabular-nums leading-none">
               {folders.length}
             </span>
           )}
@@ -1214,7 +1244,7 @@ export default function App() {
           rel="noopener noreferrer"
           aria-label={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
           title={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
-          className="group relative flex items-center gap-2.5 h-12 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
+          className="group relative flex items-center gap-1.5 sm:gap-2.5 h-10 sm:h-14 px-3 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
         >
           <span
             className="pointer-events-none absolute inset-0 rounded-full bg-[#25D366]/45 animate-ping opacity-40"
@@ -1223,12 +1253,12 @@ export default function App() {
           <svg
             viewBox="0 0 32 32"
             fill="currentColor"
-            className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 shrink-0"
+            className="relative z-10 w-5 h-5 sm:w-7 sm:h-7 shrink-0"
             aria-hidden="true"
           >
             <path d="M16.01 3.2c-7.07 0-12.8 5.73-12.8 12.8 0 2.26.59 4.46 1.71 6.4L3.1 28.8l6.58-1.73a12.76 12.76 0 0 0 6.33 1.67h.01c7.06 0 12.8-5.73 12.8-12.8 0-3.42-1.33-6.64-3.75-9.05A12.72 12.72 0 0 0 16.01 3.2Zm0 23.38h-.01a10.6 10.6 0 0 1-5.4-1.48l-.39-.23-3.9 1.02 1.04-3.8-.25-.4a10.56 10.56 0 0 1-1.62-5.64c0-5.86 4.77-10.63 10.63-10.63 2.84 0 5.5 1.11 7.51 3.12a10.56 10.56 0 0 1 3.11 7.51c0 5.86-4.77 10.63-10.72 10.63Zm5.83-7.96c-.32-.16-1.89-.93-2.18-1.04-.29-.11-.5-.16-.72.16-.21.32-.82 1.04-1.01 1.25-.19.21-.37.24-.69.08-.32-.16-1.35-.5-2.57-1.59-.95-.85-1.59-1.89-1.78-2.21-.19-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.19.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.72-1.73-.98-2.37-.26-.62-.52-.54-.72-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.57 1.15 3.09 1.31 3.3.16.21 2.26 3.45 5.47 4.84.76.33 1.36.53 1.82.68.77.24 1.46.21 2.01.13.61-.09 1.89-.77 2.15-1.52.27-.75.27-1.39.19-1.52-.08-.13-.29-.21-.61-.37Z" />
           </svg>
-          <span className="relative z-10 hidden sm:inline text-xs font-bold tracking-wide">
+          <span className="relative z-10 text-[11px] sm:text-xs font-bold tracking-wide">
             {isAr ? 'واتساب' : 'WhatsApp'}
           </span>
         </a>

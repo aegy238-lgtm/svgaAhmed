@@ -81,6 +81,7 @@ interface UploadQueueItem {
 interface UploadModalProps {
   isOpen: boolean;
   categories: Category[];
+  existingGifts?: Gift[];
   defaultCategoryId: string;
   onClose: () => void;
   onCompleted: (uploadedGifts: Gift[], mergedCount: number) => void;
@@ -89,6 +90,7 @@ interface UploadModalProps {
 export function UploadModal({
   isOpen,
   categories,
+  existingGifts = [],
   defaultCategoryId,
   onClose,
   onCompleted,
@@ -310,20 +312,61 @@ export function UploadModal({
     });
   };
 
+  const existingUrlToId = (() => {
+    const map = new Map<string, string>();
+    for (const g of existingGifts) {
+      for (const candidate of [g.externalVideoUrl, g.videoUrl, g.mergedFilePath]) {
+        if (candidate && /^https?:\/\//i.test(candidate)) {
+          map.set(canonicalUrlKey(candidate), g.id);
+        }
+      }
+    }
+    return map;
+  })();
+
   const handleApplyBulkPaste = () => {
-    const urls = bulkPasteText
+    const rawUrls = bulkPasteText
       .split(/[\r\n,\s]+/)
       .map((u) => normalizeExternalVideoUrl(u))
-      .filter((u) => /^https?:\/\/.+/i.test(u))
-      .slice(0, MAX_URL_SLOTS);
-    if (urls.length === 0) {
+      .filter((u) => /^https?:\/\/.+/i.test(u));
+    if (rawUrls.length === 0) {
       setUrlError('لم يتم العثور على روابط تبدأ بـ https:// أو http:// في النص الملصوق');
       return;
     }
-    setUrlError(null);
+
+    const seenKeys = new Set<string>();
+    for (const s of urlSlots) {
+      if (s.videoUrl.trim()) seenKeys.add(canonicalUrlKey(s.videoUrl));
+    }
+
+    const uniqueNewUrls: string[] = [];
+    let skippedDuplicateCount = 0;
+    for (const u of rawUrls) {
+      const k = canonicalUrlKey(u);
+      if (existingUrlToId.has(k) || seenKeys.has(k)) {
+        skippedDuplicateCount += 1;
+        continue;
+      }
+      seenKeys.add(k);
+      uniqueNewUrls.push(u);
+      if (uniqueNewUrls.length >= MAX_URL_SLOTS) break;
+    }
+
+    if (uniqueNewUrls.length === 0) {
+      setUrlError(
+        `التكرار غير مسموح: جميع الروابط (${skippedDuplicateCount}) مرفوعة مسبقاً أو مكررة`,
+      );
+      return;
+    }
+
+    setUrlError(
+      skippedDuplicateCount > 0
+        ? `تم تجاهل ${skippedDuplicateCount} رابط مكرر أو مرفوع مسبقاً (التكرار غير مسموح)`
+        : null,
+    );
     setUrlSlots((prev) => {
       const next = [...prev];
-      for (const url of urls) {
+      for (const url of uniqueNewUrls) {
         const emptyIdx = next.findIndex((s) => s.videoUrl.trim() === '' && s.status !== 'saved');
         const derived = cleanFileNameToTitle(url.split('/').pop()?.split('?')[0] || '');
         if (emptyIdx !== -1) {
@@ -362,8 +405,9 @@ export function UploadModal({
       return;
     }
 
-    // Validate all filled slots before sending
-    const invalidKeys = new Set<string>();
+    // Validate all filled slots before sending (including permanent anti-duplication rule)
+    const invalidErrors = new Map<string, string>();
+    const seenSubmitKeys = new Set<string>();
     const preparedSlots: Array<{slot: UrlSlotItem; cleanUrl: string; fallbackTitle: string}> = [];
     for (const slot of filledUrlSlots) {
       const normalized = normalizeExternalVideoUrl(slot.videoUrl);
@@ -373,25 +417,36 @@ export function UploadModal({
           throw new Error('Invalid protocol');
         }
         const cleanUrl = parsed.toString();
+        const canonKey = canonicalUrlKey(cleanUrl);
+        const existingId = existingUrlToId.get(canonKey);
+        if (existingId) {
+          invalidErrors.set(slot.key, `التكرار غير مسموح — مرفوع بالفعل برقم ${existingId}`);
+          continue;
+        }
+        if (seenSubmitKeys.has(canonKey)) {
+          invalidErrors.set(slot.key, 'التكرار غير مسموح — رابط مكرر في القائمة');
+          continue;
+        }
+        seenSubmitKeys.add(canonKey);
         const fallbackTitle = cleanFileNameToTitle(
           parsed.pathname.split('/').pop() || 'هدية عبر رابط',
         );
         preparedSlots.push({slot, cleanUrl, fallbackTitle});
       } catch {
-        invalidKeys.add(slot.key);
+        invalidErrors.set(slot.key, 'رابط غير صالح (تأكد من https://)');
       }
     }
 
-    if (invalidKeys.size > 0) {
+    if (invalidErrors.size > 0) {
       setUrlSlots((prev) =>
         prev.map((s) =>
-          invalidKeys.has(s.key)
-            ? {...s, status: 'error', errorMessage: 'رابط غير صالح (تأكد من https://)'}
+          invalidErrors.has(s.key)
+            ? {...s, status: 'error', errorMessage: invalidErrors.get(s.key)}
             : s,
         ),
       );
       if (preparedSlots.length === 0) {
-        setUrlError('يرجى التأكد من إدخال روابط صالحة تبدأ بـ https:// أو http://');
+        setUrlError('التكرار غير مسموح أو الروابط غير صالحة — لم يتم إرسال أي رابط مكرر');
         return;
       }
     }

@@ -47,10 +47,10 @@ export function HeroSection({
 
   return (
     <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-14 lg:py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
+      <div className="max-w-[1360px] mx-auto px-3 sm:px-8 lg:px-12 py-6 sm:py-14 lg:py-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-center">
           {/* Primary Text Column */}
-          <div className="lg:col-span-6 space-y-5 sm:space-y-6 text-center lg:text-start">
+          <div className="lg:col-span-6 space-y-3.5 sm:space-y-6 text-center lg:text-start">
             <p className="text-[10px] sm:text-[11px] font-semibold tracking-[0.16em] uppercase text-[#5EEAD4]/85">
               {isAr
                 ? 'مكتبة خاصة · معاينة كاملة · جودة أصلية'
@@ -71,11 +71,11 @@ export function HeroSection({
             </p>
 
             {/* Two Hero CTAs */}
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 sm:gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2 sm:gap-3 pt-1">
               <button
                 type="button"
                 onClick={onExploreGallery}
-                className="h-10 sm:h-11 px-5 sm:px-6 rounded-xl accent-gradient-bg text-[#04120F] text-xs sm:text-sm font-bold transition-all duration-200 shadow-[0_8px_28px_rgba(45,212,191,0.22)] cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 sm:h-11 px-4 sm:px-6 rounded-xl accent-gradient-bg text-[#04120F] text-xs sm:text-sm font-bold transition-all duration-200 shadow-[0_8px_28px_rgba(45,212,191,0.22)] cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isAr ? 'استكشف الهدايا' : 'Explore effects'}
               </button>
@@ -83,14 +83,14 @@ export function HeroSection({
               <button
                 type="button"
                 onClick={onSeeVisualPicks}
-                className="h-10 sm:h-11 px-5 sm:px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-9 sm:h-11 px-4 sm:px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isAr ? 'المختارات المميزة' : 'See visual picks'}
               </button>
             </div>
 
             {/* 3-Column Metric Row */}
-            <div className="pt-4 grid grid-cols-3 gap-3 sm:gap-6 max-w-md mx-auto lg:mx-0 border-t border-white/[0.07]">
+            <div className="pt-3 sm:pt-4 grid grid-cols-3 gap-3 sm:gap-6 max-w-md mx-auto lg:mx-0 border-t border-white/[0.07]">
               <div>
                 <p className="font-brand text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {gifts.length}
@@ -119,17 +119,17 @@ export function HeroSection({
           </div>
 
           {/* Iconic 3D Phone + Flanking Preview Cards Showcase */}
-          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[390px] sm:min-h-[480px]">
+          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[330px] sm:min-h-[480px]">
             {/* Ambient Emerald Aura Behind Phone */}
             <div
-              className="pointer-events-none absolute w-[320px] h-[320px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
+              className="pointer-events-none absolute w-[260px] h-[260px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
               aria-hidden="true"
             />
 
             {/* Left Flanking Recessed Card */}
             <div
               onClick={() => sideLeftGift && onOpenGiftPreview(sideLeftGift)}
-              className={`hidden sm:flex flex-col absolute left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[148px] h-[255px] rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-75 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+              className={`flex flex-col absolute left-0 sm:left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
                 sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
@@ -144,13 +144,13 @@ export function HeroSection({
                   className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
-                  <Film className="w-6 h-6 text-[#2DD4BF]/40 mb-2" />
-                  <span className="font-code text-[10px] text-slate-500">MP4 HD</span>
+                <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
+                  <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#2DD4BF]/40 mb-1 sm:mb-2" />
+                  <span className="font-code text-[8px] sm:text-[10px] text-slate-500">MP4 HD</span>
                 </div>
               )}
-              <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 to-transparent">
-                <span className="font-code text-[10px] text-slate-200 block truncate" dir="ltr">
+              <div className="absolute inset-x-0 bottom-0 p-1.5 sm:p-2.5 bg-gradient-to-t from-black/90 to-transparent">
+                <span className="font-code text-[8px] sm:text-[10px] text-slate-200 block truncate" dir="ltr">
                   {sideLeftGift ? sideLeftGift.id : 'GIFT_PREVIEW'}
                 </span>
               </div>
@@ -159,7 +159,7 @@ export function HeroSection({
             {/* Right Flanking Recessed Card */}
             <div
               onClick={() => sideRightGift && onOpenGiftPreview(sideRightGift)}
-              className={`hidden sm:flex flex-col absolute right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[148px] h-[255px] rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-75 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+              className={`flex flex-col absolute right-0 sm:right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
                 sideRightGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
@@ -174,28 +174,28 @@ export function HeroSection({
                   className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
-                <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
-                  <Film className="w-6 h-6 text-[#10B981]/40 mb-2" />
-                  <span className="font-code text-[10px] text-slate-500">FULL SCREEN</span>
+                <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
+                  <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#10B981]/40 mb-1 sm:mb-2" />
+                  <span className="font-code text-[8px] sm:text-[10px] text-slate-500">FULL SCREEN</span>
                 </div>
               )}
-              <div className="absolute inset-x-0 bottom-0 p-2.5 bg-gradient-to-t from-black/90 to-transparent">
-                <span className="font-code text-[10px] text-slate-200 block truncate" dir="ltr">
+              <div className="absolute inset-x-0 bottom-0 p-1.5 sm:p-2.5 bg-gradient-to-t from-black/90 to-transparent">
+                <span className="font-code text-[8px] sm:text-[10px] text-slate-200 block truncate" dir="ltr">
                   {sideRightGift ? sideRightGift.id : 'GIFT_EFFECT'}
                 </span>
               </div>
             </div>
 
             {/* Center Iconic Smartphone Frame */}
-            <div className="relative z-10 w-[216px] sm:w-[260px] h-[400px] sm:h-[480px] rounded-[36px] sm:rounded-[40px] p-2 sm:p-2.5 bg-gradient-to-b from-[#1E2B3E] via-[#0F1725] to-[#0A101B] border border-white/[0.16] shadow-[0_28px_80px_rgba(0,0,0,0.85),0_0_50px_rgba(45,212,191,0.14)]">
+            <div className="relative z-10 w-[176px] sm:w-[260px] h-[326px] sm:h-[480px] rounded-[30px] sm:rounded-[40px] p-1.5 sm:p-2.5 bg-gradient-to-b from-[#1E2B3E] via-[#0F1725] to-[#0A101B] border border-white/[0.16] shadow-[0_28px_80px_rgba(0,0,0,0.85),0_0_50px_rgba(45,212,191,0.14)]">
               {/* Dynamic Island Notch */}
-              <div className="absolute top-3.5 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-16 sm:w-20 h-3.5 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
+              <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-14 sm:w-20 h-3 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
 
               {/* Inner Phone Screen */}
               <div
                 onClick={() => centerGift && onOpenGiftPreview(centerGift)}
                 onContextMenu={(e) => e.preventDefault()}
-                className={`relative w-full h-full rounded-[29px] sm:rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center select-none ${
+                className={`relative w-full h-full rounded-[24px] sm:rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center select-none ${
                   centerGift ? 'cursor-pointer group' : ''
                 }`}
               >

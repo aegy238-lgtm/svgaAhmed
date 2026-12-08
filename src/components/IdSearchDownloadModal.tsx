@@ -16,6 +16,12 @@ import {
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import type {AppLanguage, Gift} from '../types/gift';
+import {
+  downloadGiftMp4,
+  getGiftBackendDownloadUrl,
+  isDownloadProxyKnownAvailable,
+  probeBackendDownloadSupport,
+} from '../utils/download';
 import {formatBytes} from '../utils/media';
 
 interface IdSearchDownloadModalProps {
@@ -95,51 +101,7 @@ function ModalGiftThumb({gift}: {gift: Gift}) {
   );
 }
 
-function triggerAnchorDownload(href: string, fileName: string, openBlankFallback = false) {
-  const a = document.createElement('a');
-  a.href = href;
-  a.download = fileName;
-  if (openBlankFallback) {
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-  }
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-}
-
-async function downloadGiftMp4(gift: Gift, signal?: AbortSignal): Promise<void> {
-  const fileName = `${gift.id}.mp4`;
-  const candidates = [
-    `/api/gifts/${encodeURIComponent(gift.id)}/download`,
-    ...(gift.videoUrl && !/^https?:\/\//i.test(gift.videoUrl) ? [gift.videoUrl] : []),
-  ];
-
-  for (const url of candidates) {
-    try {
-      const res = await fetch(url, {signal, cache: 'no-store'});
-      if (!res.ok) continue;
-      const ct = (res.headers.get('content-type') || '').toLowerCase();
-      if (ct.includes('text/html') || ct.includes('application/json')) continue;
-      const blob = await res.blob();
-      if (blob.size < 1024) continue;
-      const mp4Blob =
-        blob.type && blob.type.includes('video/') ? blob : new Blob([blob], {type: 'video/mp4'});
-      const objectUrl = URL.createObjectURL(mp4Blob);
-      triggerAnchorDownload(objectUrl, fileName);
-      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10000);
-      return;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        throw err;
-      }
-    }
-  }
-
-  // Fallback direct attachment trigger
-  triggerAnchorDownload(`/api/gifts/${encodeURIComponent(gift.id)}/download`, fileName);
-}
+// Download helpers imported from ../utils/download
 
 export function IdSearchDownloadModal({
   isOpen,
@@ -167,8 +129,11 @@ export function IdSearchDownloadModal({
   const resultsRef = useRef<HTMLDivElement | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
+
   useEffect(() => {
     if (!isOpen) return;
+    probeBackendDownloadSupport(gifts[0]?.id).then(setProxyReady);
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isDownloadingBatch) {
         onClose();
@@ -177,7 +142,7 @@ export function IdSearchDownloadModal({
     window.addEventListener('keydown', handleKey);
     window.setTimeout(() => inputRef.current?.focus(), 60);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, isDownloadingBatch, onClose]);
+  }, [isOpen, isDownloadingBatch, onClose, gifts]);
 
   useEffect(() => {
     return () => {
@@ -287,7 +252,7 @@ export function IdSearchDownloadModal({
     try {
       await downloadGiftMp4(gift);
       setDownloadedIds((prev) => new Set(prev).add(gift.id));
-      onNotify('success', isAr ? `تم تنزيل ${gift.id}.mp4` : `Downloaded ${gift.id}.mp4`);
+      onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`);
     } catch {
       setFailedIds((prev) => new Set(prev).add(gift.id));
       onNotify('error', isAr ? `تعذر تنزيل ${gift.id}` : `Failed to download ${gift.id}`);
@@ -314,7 +279,10 @@ export function IdSearchDownloadModal({
       setActiveDownloadId(gift.id);
 
       try {
-        await downloadGiftMp4(gift, controller.signal);
+        await downloadGiftMp4(gift, {
+          signal: controller.signal,
+          isSecondaryBatchItem: i > 0,
+        });
         successCount += 1;
         setDownloadedIds((prev) => new Set(prev).add(gift.id));
       } catch (err) {
@@ -328,7 +296,7 @@ export function IdSearchDownloadModal({
       setBatchProgress({done: i + 1, total: selectedGifts.length});
 
       if (i < selectedGifts.length - 1 && !controller.signal.aborted) {
-        await new Promise((r) => window.setTimeout(r, 450));
+        await new Promise((r) => window.setTimeout(r, 700));
       }
     }
 
@@ -638,22 +606,43 @@ export function IdSearchDownloadModal({
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          disabled={isDownloadingBatch || isDownloadingThis}
-                          onClick={() => handleDownloadSingle(gift)}
-                          className="h-8 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-[#2DD4BF]/18 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-40 cursor-pointer"
-                          title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
-                        >
-                          {isDownloadingThis ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
-                          ) : (
+                        {proxyReady && !isDownloadingBatch && !isDownloadingThis ? (
+                          <a
+                            href={getGiftBackendDownloadUrl(gift.id)}
+                            download={`${gift.id}.mp4`}
+                            onClick={() => {
+                              setDownloadedIds((prev) => new Set(prev).add(gift.id));
+                              onNotify(
+                                'success',
+                                isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`,
+                              );
+                            }}
+                            className="h-8 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-[#2DD4BF]/18 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 shrink-0 transition-colors cursor-pointer"
+                            title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                          >
                             <Download className="w-3.5 h-3.5 text-[#2DD4BF]" />
-                          )}
-                          <span className="hidden sm:inline">
-                            {isAr ? 'تنزيل' : 'Save'}
-                          </span>
-                        </button>
+                            <span className="text-[11px] sm:text-xs">
+                              {isAr ? 'تنزيل' : 'Save'}
+                            </span>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isDownloadingBatch || isDownloadingThis}
+                            onClick={() => handleDownloadSingle(gift)}
+                            className="h-8 px-2.5 sm:px-3 rounded-lg bg-white/[0.06] hover:bg-[#2DD4BF]/18 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-xs font-semibold text-slate-100 inline-flex items-center gap-1.5 shrink-0 transition-colors disabled:opacity-40 cursor-pointer"
+                            title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                          >
+                            {isDownloadingThis ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                            )}
+                            <span className="text-[11px] sm:text-xs">
+                              {isAr ? 'تنزيل' : 'Save'}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     );
                   })}

@@ -33,6 +33,7 @@ export interface Gift {
   merged: boolean;
   mergedAt: string | null;
   mergedFilePath: string | null;
+  fileHash?: string;
   fallbackVideoUrl?: string;
   videoAvailable?: boolean;
 }

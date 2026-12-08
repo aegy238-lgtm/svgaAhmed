@@ -10,9 +10,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import type {AppLanguage, Gift} from '../types/gift';
+import {
+  downloadGiftMp4,
+  getGiftBackendDownloadUrl,
+  isDownloadProxyKnownAvailable,
+  probeBackendDownloadSupport,
+} from '../utils/download';
 import {copyToClipboard} from '../utils/media';
 
 const WHATSAPP_PHONE = '201027633072';
@@ -62,8 +68,46 @@ export function GiftBoxDrawer({
 }: GiftBoxDrawerProps) {
   const isAr = lang === 'ar';
   const [copied, setCopied] = useState(false);
+  const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
+  const [isDownloadingBox, setIsDownloadingBox] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    probeBackendDownloadSupport(selectedGifts[0]?.id).then(setProxyReady);
+  }, [isOpen, selectedGifts]);
 
   if (!isOpen) return null;
+
+  const handleDownloadAllVideos = async () => {
+    if (selectedGifts.length === 0 || isDownloadingBox) return;
+    setIsDownloadingBox(true);
+    let okCount = 0;
+    try {
+      for (let i = 0; i < selectedGifts.length; i += 1) {
+        try {
+          await downloadGiftMp4(selectedGifts[i], {isSecondaryBatchItem: i > 0});
+          okCount += 1;
+        } catch {
+          // continue batch
+        }
+        if (i < selectedGifts.length - 1) {
+          await new Promise((r) => window.setTimeout(r, 700));
+        }
+      }
+      if (okCount > 0) {
+        onNotify(
+          'success',
+          isAr
+            ? `بدأ تنزيل ${okCount} فيديو على جهازك`
+            : `Started downloading ${okCount} MP4 video(s)`,
+        );
+      } else {
+        onNotify('error', isAr ? 'تعذر تنزيل الفيديوهات' : 'Failed to download videos');
+      }
+    } finally {
+      setIsDownloadingBox(false);
+    }
+  };
 
   const buildWhatsappMessage = () => {
     const header = isAr
@@ -198,6 +242,31 @@ export function GiftBoxDrawer({
                   <p className="text-xs text-slate-400 truncate mt-0.5">{gift.name}</p>
                 </div>
 
+                {proxyReady ? (
+                  <a
+                    href={getGiftBackendDownloadUrl(gift.id)}
+                    download={`${gift.id}.mp4`}
+                    onClick={() =>
+                      onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`)
+                    }
+                    className="w-8 h-8 rounded-lg text-[#2DD4BF] hover:bg-[#2DD4BF]/15 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                    aria-label={isAr ? `تنزيل ${gift.id}` : `Download ${gift.id}`}
+                    title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                  >
+                    <Download className="w-4 h-4" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => downloadGiftMp4(gift)}
+                    className="w-8 h-8 rounded-lg text-[#2DD4BF] hover:bg-[#2DD4BF]/15 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                    aria-label={isAr ? `تنزيل ${gift.id}` : `Download ${gift.id}`}
+                    title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => onRemoveGift(gift.id)}
@@ -271,12 +340,25 @@ export function GiftBoxDrawer({
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={selectedGifts.length === 0 || isDownloadingBox}
+              onClick={handleDownloadAllVideos}
+              className="flex-1 h-9 rounded-lg bg-[#2DD4BF]/14 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/40 text-xs font-bold text-[#5EEAD4] inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors cursor-pointer"
+            >
+              {isDownloadingBox ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{isAr ? 'تنزيل الفيديوهات' : 'Download MP4s'}</span>
+            </button>
+
+            <button
+              type="button"
               disabled={selectedGifts.length === 0}
               onClick={handleDownloadJson}
-              className="flex-1 h-9 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1.5 disabled:opacity-40 transition-colors cursor-pointer"
             >
-              <Download className="w-3.5 h-3.5 text-[#2DD4BF]" />
-              <span>{isAr ? 'تصدير JSON' : 'Export JSON'}</span>
+              <span>JSON</span>
             </button>
 
             {canShowDashboard && unmergedSelectedIds.length > 0 && (
