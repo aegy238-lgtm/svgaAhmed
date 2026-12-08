@@ -65,6 +65,7 @@ export default defineConfig(() => {
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [
             /^\/api\//,
+            /^\/covers\//,
             /^\/gifts\//,
             /^\/gifts-parts\//,
             /^\/gifts-manifest\.json$/,

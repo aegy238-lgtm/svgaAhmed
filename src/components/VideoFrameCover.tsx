@@ -431,9 +431,7 @@ export function VideoFrameCover({
               }}
               onContextMenu={(e) => e.preventDefault()}
               onDragStart={(e) => e.preventDefault()}
-              className={`${className} bg-transparent pointer-events-none select-none transition-opacity duration-150 ${
-                frameReady || cachedCoverUrl ? 'opacity-100' : 'opacity-0'
-              }`}
+              className={`relative z-[1] ${className} bg-transparent pointer-events-none select-none`}
             />
           )}
 

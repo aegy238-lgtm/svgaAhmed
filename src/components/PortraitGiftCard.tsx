@@ -66,7 +66,7 @@ export function PortraitGiftCard({
         <VideoFrameCover
           gift={gift}
           playing={hovered}
-          lazy={!compact}
+          lazy={false}
           className="w-full h-full object-cover"
           fallback={
             <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">

@@ -10,7 +10,7 @@
   },
   "rewrites": [
     {
-      "source": "/((?!api/|assets/|gifts/|gifts-parts/|thumbnails/|thumbs/|gifts-manifest\\.json|sw\\.js|manifest\\.webmanifest|workbox-[^/]+\\.js|icon\\.svg|apple-touch-icon\\.png|pwa-[^/]+\\.png).*)",
+      "source": "/((?!api/|assets/|covers/|gifts/|gifts-parts/|thumbnails/|thumbs/|gifts-manifest\\.json|sw\\.js|manifest\\.webmanifest|workbox-[^/]+\\.js|icon\\.svg|apple-touch-icon\\.png|pwa-[^/]+\\.png).*)",
       "destination": "/index.html"
     }
   ]
