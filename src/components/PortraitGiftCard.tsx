@@ -1,6 +1,7 @@
 import {Check, Film, Play} from 'lucide-react';
 import {useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
+import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
 
 interface PortraitGiftCardProps {
@@ -28,9 +29,16 @@ export function PortraitGiftCard({
   const durationText =
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
 
+  const handleWarmVideo = () => {
+    warmVideoUrl(gift.videoUrl);
+  };
+
   return (
     <article
-      onMouseEnter={() => setHovered(true)}
+      onMouseEnter={() => {
+        setHovered(true);
+        handleWarmVideo();
+      }}
       onMouseLeave={() => setHovered(false)}
       className={`group flex flex-col rounded-lg sm:rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
@@ -42,6 +50,9 @@ export function PortraitGiftCard({
       <div
         role="button"
         tabIndex={0}
+        onPointerDown={handleWarmVideo}
+        onTouchStart={handleWarmVideo}
+        onFocus={handleWarmVideo}
         onClick={() => onOpenPreview(gift)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {

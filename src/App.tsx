@@ -58,6 +58,7 @@ import {
   updateGift,
 } from './utils/api';
 import {probeBackendDownloadSupport} from './utils/download';
+import {setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
 
 const ITEMS_PER_PAGE = 24;
 const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
@@ -330,6 +331,8 @@ export default function App() {
   const pageGifts = filteredGifts.slice(startIdx, startIdx + ITEMS_PER_PAGE);
 
   const openLightboxForGift = (gift: Gift, sourceList?: Gift[]) => {
+    setUrgentPlaybackLock(true);
+    warmVideoUrl(gift.videoUrl);
     const pool = sourceList && sourceList.length > 0 ? sourceList : filteredGifts.length > 0 ? filteredGifts : gifts;
     const idx = pool.findIndex((g) => g.id === gift.id);
     if (idx !== -1) {

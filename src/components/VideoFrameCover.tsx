@@ -3,6 +3,12 @@ import {type ReactNode, useEffect, useRef, useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {Gift} from '../types/gift';
 import {computeGiftCoverTime} from '../utils/media';
+import {
+  acquireCoverSlot,
+  hasLoadedCover,
+  releaseCoverSlot,
+  rememberLoadedCover,
+} from '../utils/videoSpeedManager';
 
 interface VideoFrameCoverProps {
   gift: Gift | null;
@@ -30,6 +36,9 @@ export function VideoFrameCover({
   const frameReadyRef = useRef(false);
 
   const [hasEntered, setHasEntered] = useState(!lazy);
+  const [slotGranted, setSlotGranted] = useState(
+    () => !lazy || (gift ? hasLoadedCover(gift.id) : false),
+  );
   const [frameReady, setFrameReady] = useState(false);
 
   playingRef.current = playing;
@@ -51,15 +60,36 @@ export function VideoFrameCover({
           observer.disconnect();
         }
       },
-      {rootMargin: '280px'},
+      {rootMargin: '200px'},
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, [lazy, gift?.id]);
 
+  useEffect(() => {
+    if (!gift) {
+      setSlotGranted(false);
+      return;
+    }
+    if (playing || hasLoadedCover(gift.id)) {
+      setSlotGranted(true);
+      return;
+    }
+    if (!hasEntered) {
+      setSlotGranted(false);
+      return;
+    }
+    const priority = lazy ? 1 : 0;
+    return acquireCoverSlot(gift.id, priority, () => {
+      setSlotGranted(true);
+    });
+  }, [gift?.id, hasEntered, playing, lazy]);
+
+  const shouldEnableVideo = Boolean(gift) && (playing || (hasEntered && slotGranted));
+
   const {activeSrc, failed, handleVideoError} = useResilientVideo({
     gift,
-    enabled: hasEntered && Boolean(gift),
+    enabled: shouldEnableVideo,
   });
 
   useEffect(() => {
@@ -70,7 +100,7 @@ export function VideoFrameCover({
 
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeSrc || failed || !hasEntered) return;
+    if (!video || !activeSrc || failed || !shouldEnableVideo) return;
 
     if (playing) {
       video.preload = 'auto';
@@ -93,7 +123,7 @@ export function VideoFrameCover({
         }
       }
     }
-  }, [playing, activeSrc, failed, hasEntered]);
+  }, [playing, activeSrc, failed, shouldEnableVideo]);
 
   const initialSeek = computeGiftCoverTime(gift?.duration, gift?.coverTime);
   const videoSrc =
@@ -102,6 +132,9 @@ export function VideoFrameCover({
       : activeSrc;
 
   const markReady = () => {
+    if (gift) {
+      rememberLoadedCover(gift.id);
+    }
     if (!frameReadyRef.current) {
       frameReadyRef.current = true;
       setFrameReady(true);
@@ -111,7 +144,7 @@ export function VideoFrameCover({
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden">
-      {!gift || failed || (hasEntered && !activeSrc) ? (
+      {!gift || failed || (shouldEnableVideo && !activeSrc) ? (
         fallback ?? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D]">
             <Film className="w-5 h-5 text-slate-500" />
@@ -126,7 +159,7 @@ export function VideoFrameCover({
             />
           )}
 
-          {hasEntered && videoSrc && (
+          {shouldEnableVideo && videoSrc && (
             <video
               ref={videoRef}
               key={`${gift.id}-${activeSrc}`}
@@ -134,7 +167,7 @@ export function VideoFrameCover({
               muted
               loop
               playsInline
-              preload={playing ? 'auto' : 'metadata'}
+              preload="auto"
               controlsList="nodownload noplaybackrate"
               disablePictureInPicture
               onContextMenu={(e) => e.preventDefault()}
@@ -157,13 +190,7 @@ export function VideoFrameCover({
                       // Ignore seek timing issues
                     }
                   }
-                  window.setTimeout(() => {
-                    if (!frameReadyRef.current && video.readyState < 2 && !playingRef.current) {
-                      video.preload = 'auto';
-                    }
-                  }, 350);
                 } else {
-                  video.preload = 'auto';
                   void video.play().catch(() => {});
                 }
               }}
@@ -181,7 +208,10 @@ export function VideoFrameCover({
                 }
                 markReady();
               }}
-              onError={handleVideoError}
+              onError={() => {
+                releaseCoverSlot(gift.id);
+                handleVideoError();
+              }}
               className={`${className} bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
                 frameReady ? 'opacity-100' : 'opacity-0'
               }`}

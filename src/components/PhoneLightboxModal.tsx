@@ -24,6 +24,7 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
+import {setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
   gifts: Gift[];
@@ -60,6 +61,7 @@ export function PhoneLightboxModal({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
+  const [isVideoReady, setIsVideoReady] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
 
@@ -112,9 +114,35 @@ export function PhoneLightboxModal({
   }, [gift, currentIndex, gifts.length, isAr]);
 
   useEffect(() => {
+    if (!gift) {
+      setUrgentPlaybackLock(false);
+      setIsVideoReady(false);
+      return;
+    }
+    const alreadyBuffered = Boolean(
+      videoRef.current && videoRef.current.readyState >= 2,
+    );
+    setIsVideoReady(alreadyBuffered);
+    setUrgentPlaybackLock(!alreadyBuffered);
+    warmVideoUrl(gift.videoUrl);
+    return () => {
+      setUrgentPlaybackLock(false);
+    };
+  }, [gift?.id, activeSrc]);
+
+  useEffect(() => {
+    if (!gift || currentIndex === null || !isVideoReady) return;
+    const next1 = gifts[currentIndex + 1]?.videoUrl;
+    const prev1 = gifts[currentIndex - 1]?.videoUrl;
+    const next2 = gifts[currentIndex + 2]?.videoUrl;
+    if (next1) warmVideoUrl(next1);
+    if (prev1) warmVideoUrl(prev1);
+    if (next2) warmVideoUrl(next2);
+  }, [gift?.id, currentIndex, gifts, isVideoReady]);
+
+  useEffect(() => {
     if (!gift || !activeSrc || videoUnavailable || !videoRef.current) return;
     const video = videoRef.current;
-    video.currentTime = 0;
 
     const tryAutoPlay = async () => {
       try {
@@ -256,24 +284,54 @@ export function PhoneLightboxModal({
                   </div>
                 </div>
               ) : (
-                <video
-                  ref={videoRef}
-                  key={`${gift.id}-${activeSrc}`}
-                  src={activeSrc}
-                  autoPlay
-                  loop
-                  muted={isMuted}
-                  playsInline
-                  preload="auto"
-                  controlsList="nodownload noplaybackrate"
-                  disablePictureInPicture
-                  onContextMenu={(e) => e.preventDefault()}
-                  onDragStart={(e) => e.preventDefault()}
-                  onPlay={() => setIsPlaying(true)}
-                  onPause={() => setIsPlaying(false)}
-                  onError={handleVideoError}
-                  className="w-full h-full object-contain bg-[#04070D] pointer-events-none select-none"
-                />
+                <>
+                  {!isVideoReady && (
+                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#04070D] pointer-events-none">
+                      <div className="flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
+                        <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
+                        <span className="text-[11px] font-medium text-slate-200">
+                          {isAr ? 'جاري تشغيل الهدية...' : 'Starting playback...'}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                  <video
+                    ref={videoRef}
+                    key={`${gift.id}-${activeSrc}`}
+                    src={activeSrc}
+                    autoPlay
+                    loop
+                    muted={isMuted}
+                    playsInline
+                    preload="auto"
+                    controlsList="nodownload noplaybackrate"
+                    disablePictureInPicture
+                    onContextMenu={(e) => e.preventDefault()}
+                    onDragStart={(e) => e.preventDefault()}
+                    onLoadedData={() => {
+                      setIsVideoReady(true);
+                      setUrgentPlaybackLock(false);
+                    }}
+                    onCanPlay={() => {
+                      setIsVideoReady(true);
+                      setUrgentPlaybackLock(false);
+                    }}
+                    onPlaying={() => {
+                      setIsVideoReady(true);
+                      setIsPlaying(true);
+                      setUrgentPlaybackLock(false);
+                    }}
+                    onPlay={() => setIsPlaying(true)}
+                    onPause={() => setIsPlaying(false)}
+                    onError={() => {
+                      setUrgentPlaybackLock(false);
+                      handleVideoError();
+                    }}
+                    className={`w-full h-full object-contain bg-[#04070D] pointer-events-none select-none transition-opacity duration-150 ${
+                      isVideoReady ? 'opacity-100' : 'opacity-0'
+                    }`}
+                  />
+                </>
               )}
             </div>
           </div>
