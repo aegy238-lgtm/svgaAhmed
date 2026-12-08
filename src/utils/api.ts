@@ -14,7 +14,7 @@ import type {
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
-const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = (() => {
+export const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = (() => {
   const byId = new Map<string, EmbeddedGiftEntry>();
   if (Array.isArray(EMBEDDED_GIFTS)) {
     for (const item of EMBEDDED_GIFTS) {
@@ -36,6 +36,14 @@ const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = (() => {
   }
   return Array.from(byId.values());
 })();
+
+const IS_VITE_DEV =
+  typeof import.meta.env !== 'undefined' ? Boolean(import.meta.env.DEV) : false;
+
+const IS_PUBLISHED_RUNTIME =
+  !IS_VITE_DEV ||
+  (typeof window !== 'undefined' &&
+    window.location.hostname.toLowerCase().startsWith('ais-pre-'));
 
 function getStaticCdnBaseUrl(): string {
   const raw = (mediaConfig as Partial<MediaConfig>)?.cdnBaseUrl;
@@ -117,6 +125,10 @@ function buildBakedFallbackLibrary(): LibraryData {
       categoriesCount: FALLBACK_CATEGORIES.length,
     },
   };
+}
+
+export function getEmbeddedLibrarySync(): LibraryData {
+  return buildBakedFallbackLibrary();
 }
 
 async function parseJsonResponse<T>(res: Response): Promise<T> {
@@ -237,6 +249,10 @@ function buildLibraryFromEntries(
 }
 
 export async function fetchLibrary(): Promise<LibraryData> {
+  if (IS_PUBLISHED_RUNTIME) {
+    return getEmbeddedLibrarySync();
+  }
+
   try {
     const res = await fetch('/api/library', {cache: 'no-store'});
     const data = await parseJsonResponse<LibraryData>(res);

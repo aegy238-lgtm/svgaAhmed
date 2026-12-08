@@ -1,8 +1,10 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
+import {RESOLVED_EMBEDDED_GIFTS} from '../utils/api';
 import type {Gift} from '../types/gift';
 
-const embeddedVideoById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item.embeddedVideoUrl]));
+const embeddedVideoById = new Map(
+  RESOLVED_EMBEDDED_GIFTS.map((item) => [item.id, item.embeddedVideoUrl]),
+);
 
 interface UseResilientVideoOptions {
   gift: Gift | null;

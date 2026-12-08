@@ -48,6 +48,7 @@ import {
   deleteFolderLink,
   deleteGift,
   fetchLibrary,
+  getEmbeddedLibrarySync,
   importBackupJson,
   mergeAllGiftsToCode,
   mergeGiftToCode,
@@ -60,10 +61,18 @@ import {probeBackendDownloadSupport} from './utils/download';
 
 const ITEMS_PER_PAGE = 24;
 const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
+const IS_VITE_DEV =
+  typeof import.meta.env !== 'undefined' ? Boolean(import.meta.env.DEV) : false;
+const IS_PUBLISHED_HOST =
+  typeof window !== 'undefined' &&
+  window.location.hostname.toLowerCase().startsWith('ais-pre-');
+const IS_PUBLISHED_RUNTIME = !IS_VITE_DEV || IS_PUBLISHED_HOST;
 
 export default function App() {
-  const [library, setLibrary] = useState<LibraryData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [library, setLibrary] = useState<LibraryData | null>(() =>
+    IS_PUBLISHED_RUNTIME ? getEmbeddedLibrarySync() : null,
+  );
+  const [loading, setLoading] = useState(!IS_PUBLISHED_RUNTIME);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Language & Direction
@@ -118,11 +127,8 @@ export default function App() {
   // 1) Vite static build check (import.meta.env.DEV is statically false in production builds)
   // 2) Hostname check blocking AI Studio shared/published URLs (ais-pre-*)
   // 3) Server-verified library.isDevMode flag
-  const isPublishedHost =
-    typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('ais-pre-');
   const isTrueDevEnv = Boolean(
-    import.meta.env.DEV && !isPublishedHost && library?.isDevMode,
+    IS_VITE_DEV && !IS_PUBLISHED_HOST && library?.isDevMode,
   );
   const canShowDashboard = isTrueDevEnv && !simulatePublished;
 
@@ -222,6 +228,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (IS_PUBLISHED_RUNTIME) {
+      const embedded = getEmbeddedLibrarySync();
+      if (embedded.gifts.length > 0) {
+        void probeBackendDownloadSupport(embedded.gifts[0].id);
+      }
+      return;
+    }
     refreshLibrary();
   }, [refreshLibrary]);
 
