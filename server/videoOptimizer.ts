@@ -352,19 +352,59 @@ export async function compressThumbnailJpeg(thumbPath: string): Promise<{
   savedBytes: number;
 }> {
   const originalSize = fs.existsSync(thumbPath) ? fs.statSync(thumbPath).size : 0;
-  if (originalSize <= 8 * 1024) {
+  if (originalSize <= 2 * 1024) {
     return {originalSize, compressedSize: originalSize, savedBytes: 0};
   }
-  const tmpOut = `${thumbPath}.${Date.now()}.tmp.jpg`;
+  const tmpOut = `${thumbPath}.${process.pid}.${Date.now()}.tmp.jpg`;
   try {
-    await runProcess(
-      'ffmpeg',
-      ['-y', '-i', thumbPath, '-vf', 'scale=-2:360', '-q:v', '6', tmpOut],
-      30000,
-    );
+    let encoded = false;
+    try {
+      await runProcess(
+        'convert',
+        [
+          thumbPath,
+          '-resize',
+          'x200>',
+          '-strip',
+          '-interlace',
+          'Plane',
+          '-sampling-factor',
+          '4:2:0',
+          '-define',
+          'jpeg:optimize-coding=true',
+          '-quality',
+          '63',
+          tmpOut,
+        ],
+        30000,
+      );
+      encoded = fs.existsSync(tmpOut);
+    } catch {
+      encoded = false;
+    }
+
+    if (!encoded) {
+      await runProcess(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          thumbPath,
+          '-vf',
+          'scale=-2:200',
+          '-q:v',
+          '8',
+          '-map_metadata',
+          '-1',
+          tmpOut,
+        ],
+        30000,
+      );
+    }
+
     if (fs.existsSync(tmpOut)) {
       const nextSize = fs.statSync(tmpOut).size;
-      if (nextSize > 512 && nextSize < originalSize * 0.92) {
+      if (nextSize > 512 && nextSize < originalSize * 0.94) {
         fs.renameSync(tmpOut, thumbPath);
         return {
           originalSize,

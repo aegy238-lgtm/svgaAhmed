@@ -43,6 +43,7 @@ const DIST_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbnails');
 const DIST_PACKED_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbs');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_EMBEDDED_TS_PATH = path.resolve(SRC_DATA_DIR, 'embeddedGifts.ts');
+const SRC_GIFTS_JSON_PATH = path.resolve(SRC_DATA_DIR, 'gifts.json');
 const SRC_MEDIA_CONFIG_PATH = path.resolve(SRC_DATA_DIR, 'mediaConfig.json');
 const SRC_FOLDERS_PATH = path.resolve(SRC_DATA_DIR, 'folders.json');
 
@@ -334,6 +335,7 @@ function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
 
 function writeManifest(entries: MergedGiftEntry[]) {
   atomicWriteJson(PUBLIC_MANIFEST_PATH, entries, false);
+  atomicWriteJson(SRC_GIFTS_JSON_PATH, entries, false);
   writeEmbeddedGiftsModule(entries);
 }
 
@@ -404,7 +406,7 @@ function readLibrary(): StoredLibrary {
 }
 
 function saveLibrary(lib: StoredLibrary) {
-  atomicWriteJson(DB_PATH, lib);
+  atomicWriteJson(DB_PATH, lib, false);
 }
 
 function formatGiftId(seq: number): string {
@@ -2275,89 +2277,205 @@ async function startServer() {
     });
   });
 
-  // FULL PROGRAMMATIC PROJECT COMPRESSION (DEDUP + 540p SSIM-GUARDED + THUMBS + CLEANUP)
+  // FULL PROGRAMMATIC PROJECT COMPRESSION (DEDUP + ORPHAN PRUNE + 540p SSIM-GUARDED + THUMBS + CLEANUP)
   app.post('/api/project/compress', requireDevMode, async (_req, res) => {
     const lib = readLibrary();
     const manifest = readManifest();
     const manifestById = new Map(manifest.map((m) => [m.id, m]));
+    const activeLocalIds = new Set(
+      lib.gifts.filter((g) => g.sourceType !== 'external').map((g) => g.id),
+    );
+    const activeAllIds = new Set(lib.gifts.map((g) => g.id));
 
     let dedupedBytes = 0;
     let videosSavedBytes = 0;
     let thumbsSavedBytes = 0;
     let compressedVideos = 0;
 
-    for (const gift of lib.gifts) {
-      if (gift.sourceType === 'external') continue;
+    const removeTargetWithBytes = (targetPath: string) => {
+      try {
+        if (!fs.existsSync(targetPath)) return 0;
+        const st = fs.statSync(targetPath);
+        if (st.isFile()) {
+          fs.unlinkSync(targetPath);
+          return st.size;
+        }
+        if (st.isDirectory()) {
+          let sum = 0;
+          const walk = (d: string) => {
+            for (const entry of fs.readdirSync(d, {withFileTypes: true})) {
+              const full = path.join(d, entry.name);
+              if (entry.isDirectory()) walk(full);
+              else if (entry.isFile()) sum += fs.statSync(full).size;
+            }
+          };
+          walk(targetPath);
+          fs.rmSync(targetPath, {recursive: true, force: true});
+          return sum;
+        }
+      } catch {
+        // Ignore cleanup errors
+      }
+      return 0;
+    };
 
-      const mergedVideo = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
-      const uploadVideo = resolveSafePath(UPLOADS_DIR, `${gift.id}.mp4`);
+    // 1) Remove unused static screenshots, duplicate src/assets, and orphan root .zip archives
+    dedupedBytes += removeTargetWithBytes(path.resolve(PUBLIC_DIR, 'assets'));
+    dedupedBytes += removeTargetWithBytes(path.resolve(ROOT_DIR, 'src', 'assets'));
+    try {
+      for (const entry of fs.readdirSync(ROOT_DIR)) {
+        if (/\.zip$/i.test(entry)) {
+          dedupedBytes += removeTargetWithBytes(path.resolve(ROOT_DIR, entry));
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    if (fs.existsSync(path.resolve(ROOT_DIR, 'package-lock.json'))) {
+      dedupedBytes += removeTargetWithBytes(path.resolve(ROOT_DIR, 'bun.lock'));
+    }
+
+    // Unpack any missing packed thumbnails before checking disk completeness
+    if (fs.existsSync(PACKED_THUMBS_DIR)) {
+      fs.mkdirSync(MERGED_THUMBS_DIR, {recursive: true});
+      for (const file of fs.readdirSync(PACKED_THUMBS_DIR)) {
+        if (!/^pack-\d+\.json$/i.test(file)) continue;
+        try {
+          const pack = JSON.parse(
+            fs.readFileSync(path.join(PACKED_THUMBS_DIR, file), 'utf8'),
+          ) as Record<string, string>;
+          for (const [id, b64] of Object.entries(pack)) {
+            if (!activeAllIds.has(id) || typeof b64 !== 'string') continue;
+            const outPath = resolveSafePath(MERGED_THUMBS_DIR, `${id}.jpg`);
+            if (!fs.existsSync(outPath)) {
+              fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+            }
+          }
+        } catch {
+          // Ignore malformed pack file
+        }
+      }
+    }
+
+    // 2) Prune orphaned MP4s in public/gifts and storage/uploads (e.g. external gifts with leftover local copies)
+    for (const dir of [MERGED_GIFTS_DIR, UPLOADS_DIR]) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir)) {
+        const id = entry.replace(/\.mp4$/i, '');
+        if (!activeLocalIds.has(id)) {
+          dedupedBytes += removeTargetWithBytes(resolveSafePath(dir, entry));
+        }
+      }
+    }
+
+    // 3) Prune orphaned thumbnails not belonging to any active gift
+    for (const dir of [MERGED_THUMBS_DIR, THUMBNAILS_DIR]) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir)) {
+        const id = entry.replace(/\.(jpg|jpeg|png|webp)$/i, '');
+        if (!activeAllIds.has(id)) {
+          dedupedBytes += removeTargetWithBytes(resolveSafePath(dir, entry));
+        }
+      }
+    }
+
+    const thumbTargets: string[] = [];
+    for (const gift of lib.gifts) {
       const mergedThumb = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
       const uploadThumb = resolveSafePath(THUMBNAILS_DIR, `${gift.id}.jpg`);
 
-      // 1) Deduplicate merged storage copies
-      if (gift.merged && fs.existsSync(mergedVideo) && fs.existsSync(uploadVideo)) {
-        dedupedBytes += fs.statSync(uploadVideo).size;
-        safeUnlink(uploadVideo);
-      }
+      // Deduplicate thumbnail storage copies
       if (gift.merged && fs.existsSync(mergedThumb) && fs.existsSync(uploadThumb)) {
-        dedupedBytes += fs.statSync(uploadThumb).size;
-        safeUnlink(uploadThumb);
+        dedupedBytes += removeTargetWithBytes(uploadThumb);
       }
 
-      // 2) Compact 540p SSIM-guarded video pass if not already at compact height <= 540
-      const activeVideo = findValidGiftVideo(gift.id, gift.videoFileName);
-      if (activeVideo && (!gift.height || gift.height > 540)) {
-        fs.mkdirSync(TMP_UPLOAD_DIR, {recursive: true});
-        const tmpOut = resolveSafePath(TMP_UPLOAD_DIR, `${gift.id}.cmp.${Date.now()}.mp4`);
-        try {
-          const result = await optimizeMp4WithQualityGuard(activeVideo, tmpOut, {
-            compactMode: true,
-          });
-          if (result.optimizedSize < fs.statSync(activeVideo).size) {
-            fs.renameSync(tmpOut, activeVideo);
-            compressedVideos += 1;
-            videosSavedBytes += result.savedBytes;
-            gift.originalSize = gift.originalSize || result.originalSize;
-            gift.size = result.optimizedSize;
-            gift.optimized = true;
-            gift.savedPercent = Number(
-              (((gift.originalSize - gift.size) / Math.max(1, gift.originalSize)) * 100).toFixed(1),
-            );
-            if (result.ssim !== null) gift.ssim = result.ssim;
-            if (result.width > 0) gift.width = result.width;
-            if (result.height > 0) gift.height = result.height;
-            gift.updatedAt = new Date().toISOString();
+      if (gift.sourceType !== 'external') {
+        const mergedVideo = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
+        const uploadVideo = resolveSafePath(UPLOADS_DIR, `${gift.id}.mp4`);
 
-            const mEntry = manifestById.get(gift.id);
-            if (mEntry) {
-              mEntry.size = gift.size;
-              mEntry.originalSize = gift.originalSize;
-              mEntry.optimized = true;
-              mEntry.savedPercent = gift.savedPercent;
-              mEntry.width = gift.width;
-              mEntry.height = gift.height;
+        // Deduplicate merged storage copies
+        if (gift.merged && fs.existsSync(mergedVideo) && fs.existsSync(uploadVideo)) {
+          dedupedBytes += removeTargetWithBytes(uploadVideo);
+        }
+
+        // Compact 540p SSIM-guarded video pass if not already at compact height <= 540
+        const activeVideo = findValidGiftVideo(gift.id, gift.videoFileName);
+        if (activeVideo && (!gift.height || gift.height > 540)) {
+          fs.mkdirSync(TMP_UPLOAD_DIR, {recursive: true});
+          const tmpOut = resolveSafePath(TMP_UPLOAD_DIR, `${gift.id}.cmp.${Date.now()}.mp4`);
+          try {
+            const result = await optimizeMp4WithQualityGuard(activeVideo, tmpOut, {
+              compactMode: true,
+            });
+            if (result.optimizedSize < fs.statSync(activeVideo).size) {
+              fs.renameSync(tmpOut, activeVideo);
+              compressedVideos += 1;
+              videosSavedBytes += result.savedBytes;
+              gift.originalSize = gift.originalSize || result.originalSize;
+              gift.size = result.optimizedSize;
+              gift.optimized = true;
+              gift.savedPercent = Number(
+                (((gift.originalSize - gift.size) / Math.max(1, gift.originalSize)) * 100).toFixed(1),
+              );
+              if (result.ssim !== null) gift.ssim = result.ssim;
+              if (result.width > 0) gift.width = result.width;
+              if (result.height > 0) gift.height = result.height;
+              gift.updatedAt = new Date().toISOString();
+
+              const mEntry = manifestById.get(gift.id);
+              if (mEntry) {
+                mEntry.size = gift.size;
+                mEntry.originalSize = gift.originalSize;
+                mEntry.optimized = true;
+                mEntry.savedPercent = gift.savedPercent;
+                mEntry.width = gift.width;
+                mEntry.height = gift.height;
+              }
+            } else {
+              safeUnlink(tmpOut);
             }
-          } else {
+          } catch {
             safeUnlink(tmpOut);
           }
-        } catch {
-          safeUnlink(tmpOut);
         }
       }
 
-      // 3) Compress thumbnails
       const activeThumb = fs.existsSync(mergedThumb)
         ? mergedThumb
         : fs.existsSync(uploadThumb)
           ? uploadThumb
           : null;
       if (activeThumb) {
-        const tRes = await compressThumbnailJpeg(activeThumb);
-        thumbsSavedBytes += tRes.savedBytes;
+        thumbTargets.push(activeThumb);
       }
     }
 
-    // 4) Clean temp leftovers
+    // Compress thumbnails concurrently
+    const THUMB_CONCURRENCY = 8;
+    let tIdx = 0;
+    await Promise.all(
+      Array.from({length: THUMB_CONCURRENCY}, async () => {
+        while (true) {
+          const cur = tIdx++;
+          if (cur >= thumbTargets.length) break;
+          const tRes = await compressThumbnailJpeg(thumbTargets[cur]);
+          thumbsSavedBytes += tRes.savedBytes;
+        }
+      }),
+    );
+
+    // 4) Remove duplicate Base64 public/thumbs packs if all active thumbnails exist directly in public/thumbnails
+    const allThumbsOnDisk = lib.gifts.every((g) =>
+      fs.existsSync(resolveSafePath(MERGED_THUMBS_DIR, `${g.id}.jpg`)),
+    );
+    if (allThumbsOnDisk && fs.existsSync(PACKED_THUMBS_DIR)) {
+      dedupedBytes += removeTargetWithBytes(PACKED_THUMBS_DIR);
+      packedThumbCache.clear();
+      packedThumbsLoaded = false;
+    }
+
+    // 5) Clean temp leftovers
     clearDirectoryFiles(TMP_UPLOAD_DIR);
 
     saveLibrary(lib);

@@ -206,7 +206,12 @@ const thumbPackPromises = new Map<number, Promise<void>>();
 function loadThumbIndex(): Promise<Record<string, number>> {
   if (!thumbIndexPromise) {
     thumbIndexPromise = fetch('/thumbs/index.json')
-      .then((res) => (res.ok ? (res.json() as Promise<Record<string, number>>) : {}))
+      .then((res) => {
+        const ct = res.headers.get('content-type') || '';
+        return res.ok && ct.includes('application/json')
+          ? (res.json() as Promise<Record<string, number>>)
+          : {};
+      })
       .catch(() => ({}));
   }
   return thumbIndexPromise;
@@ -216,7 +221,12 @@ function loadThumbPack(packNum: number): Promise<void> {
   const existing = thumbPackPromises.get(packNum);
   if (existing) return existing;
   const promise = fetch(`/thumbs/pack-${packNum}.json`)
-    .then((res) => (res.ok ? (res.json() as Promise<Record<string, string>>) : {}))
+    .then((res) => {
+      const ct = res.headers.get('content-type') || '';
+      return res.ok && ct.includes('application/json')
+        ? (res.json() as Promise<Record<string, string>>)
+        : {};
+    })
     .then((entries) => {
       for (const [id, b64] of Object.entries(entries)) {
         if (typeof b64 === 'string' && b64.length > 0) {

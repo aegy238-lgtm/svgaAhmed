@@ -20,13 +20,13 @@ const DB_PATH = path.resolve(STORAGE_DIR, 'library.json');
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const PUBLIC_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
 const PUBLIC_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbnails');
+const PACKED_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbs');
 const PUBLIC_MANIFEST_PATH = path.resolve(PUBLIC_DIR, 'gifts-manifest.json');
-const UNUSED_AISTUDIO_ASSETS = path.resolve(PUBLIC_DIR, 'assets', 'aistudio');
 
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_EMBEDDED_TS_PATH = path.resolve(SRC_DATA_DIR, 'embeddedGifts.ts');
-const SRC_ASSETS_GIFTS_DIR = path.resolve(ROOT_DIR, 'src', 'assets', 'gifts');
-const SRC_ASSETS_THUMBS_DIR = path.resolve(ROOT_DIR, 'src', 'assets', 'thumbnails');
+const SRC_GIFTS_JSON_PATH = path.resolve(SRC_DATA_DIR, 'gifts.json');
+const SRC_ASSETS_DIR = path.resolve(ROOT_DIR, 'src', 'assets');
 
 function dirSize(dirPath: string): number {
   if (!fs.existsSync(dirPath)) return 0;
@@ -51,54 +51,128 @@ async function run() {
   fs.mkdirSync(TMP_DIR, {recursive: true});
 
   const beforeProjectAssetsBytes =
-    dirSize(STORAGE_DIR) + dirSize(PUBLIC_DIR) + dirSize(SRC_ASSETS_GIFTS_DIR) + dirSize(SRC_ASSETS_THUMBS_DIR);
+    dirSize(STORAGE_DIR) +
+    dirSize(PUBLIC_DIR) +
+    dirSize(SRC_ASSETS_DIR) +
+    fs
+      .readdirSync(ROOT_DIR)
+      .filter((f) => /\.zip$/i.test(f))
+      .reduce((acc, f) => acc + fs.statSync(path.join(ROOT_DIR, f)).size, 0);
 
   const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as {
     nextSequence: number;
     categories: unknown[];
     gifts: Gift[];
+    folders?: unknown[];
   };
   const manifest: MergedGiftEntry[] = fs.existsSync(PUBLIC_MANIFEST_PATH)
     ? JSON.parse(fs.readFileSync(PUBLIC_MANIFEST_PATH, 'utf8'))
     : [];
   const manifestById = new Map(manifest.map((m) => [m.id, m]));
 
-  // 1) Remove unused static screenshots & duplicate src/assets media
-  removeIfExists(UNUSED_AISTUDIO_ASSETS);
+  // 1) Remove unused AI Studio static screenshots/recordings, unused src/assets, and orphan root .zip archives
   removeIfExists(path.resolve(PUBLIC_DIR, 'assets'));
-  removeIfExists(SRC_ASSETS_GIFTS_DIR);
-  removeIfExists(SRC_ASSETS_THUMBS_DIR);
+  removeIfExists(SRC_ASSETS_DIR);
   removeIfExists(TMP_DIR);
   fs.mkdirSync(TMP_DIR, {recursive: true});
+
+  for (const entry of fs.readdirSync(ROOT_DIR)) {
+    if (/\.zip$/i.test(entry)) {
+      removeIfExists(path.resolve(ROOT_DIR, entry));
+    }
+  }
+  if (fs.existsSync(path.resolve(ROOT_DIR, 'package-lock.json'))) {
+    removeIfExists(path.resolve(ROOT_DIR, 'bun.lock'));
+  }
+
+  const activeLocalIds = new Set(
+    db.gifts.filter((g) => g.sourceType !== 'external').map((g) => g.id),
+  );
+  const activeAllIds = new Set(db.gifts.map((g) => g.id));
 
   let dedupedCount = 0;
   let compressedVideos = 0;
   let compressedThumbs = 0;
+  let thumbSavedBytes = 0;
 
-  // Batch process optional start/end arguments for fast incremental runs
-  const startArg = Number(process.argv[2] || 1);
-  const endArg = Number(process.argv[3] || db.gifts.length);
+  // Unpack any missing thumbnails from packed packs into public/thumbnails before pruning packs
+  if (fs.existsSync(PACKED_THUMBS_DIR)) {
+    fs.mkdirSync(PUBLIC_THUMBS_DIR, {recursive: true});
+    for (const file of fs.readdirSync(PACKED_THUMBS_DIR)) {
+      if (!/^pack-\d+\.json$/i.test(file)) continue;
+      try {
+        const pack = JSON.parse(
+          fs.readFileSync(path.join(PACKED_THUMBS_DIR, file), 'utf8'),
+        ) as Record<string, string>;
+        for (const [id, b64] of Object.entries(pack)) {
+          if (!activeAllIds.has(id) || typeof b64 !== 'string') continue;
+          const outPath = path.resolve(PUBLIC_THUMBS_DIR, `${id}.jpg`);
+          if (!fs.existsSync(outPath)) {
+            fs.writeFileSync(outPath, Buffer.from(b64, 'base64'));
+          }
+        }
+      } catch {
+        // Ignore malformed pack file
+      }
+    }
+  }
 
-  const orderedGifts = [...db.gifts].reverse(); // oldest -> newest (GIFT_000001..N)
-  for (let idx = 0; idx < orderedGifts.length; idx += 1) {
-    const num = idx + 1;
-    if (num < startArg || num > endArg) continue;
+  // 2) Prune orphaned MP4s in public/gifts and storage/uploads (e.g. external gifts with leftover local files)
+  for (const dir of [PUBLIC_GIFTS_DIR, UPLOADS_DIR]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir)) {
+      const id = entry.replace(/\.mp4$/i, '');
+      if (!activeLocalIds.has(id)) {
+        removeIfExists(path.join(dir, entry));
+        dedupedCount += 1;
+      }
+    }
+    if (fs.readdirSync(dir).length === 0 && dir === PUBLIC_GIFTS_DIR) {
+      removeIfExists(dir);
+    }
+  }
 
-    const gift = orderedGifts[idx];
+  // 3) Prune orphaned thumbnails not belonging to any active gift
+  for (const dir of [PUBLIC_THUMBS_DIR, THUMBNAILS_DIR]) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir)) {
+      const id = entry.replace(/\.(jpg|jpeg|png|webp)$/i, '');
+      if (!activeAllIds.has(id)) {
+        removeIfExists(path.join(dir, entry));
+        dedupedCount += 1;
+      }
+    }
+  }
+
+  const orderedGifts = [...db.gifts].reverse();
+  const thumbTargets: string[] = [];
+
+  for (const gift of orderedGifts) {
+    const publicThumb = path.resolve(PUBLIC_THUMBS_DIR, `${gift.id}.jpg`);
+    const uploadThumb = path.resolve(THUMBNAILS_DIR, `${gift.id}.jpg`);
+
+    if (gift.merged && fs.existsSync(publicThumb) && fs.existsSync(uploadThumb)) {
+      fs.unlinkSync(uploadThumb);
+      dedupedCount += 1;
+    }
+
+    const activeThumb = fs.existsSync(publicThumb)
+      ? publicThumb
+      : fs.existsSync(uploadThumb)
+        ? uploadThumb
+        : null;
+    if (activeThumb) {
+      thumbTargets.push(activeThumb);
+    }
+
     if (gift.sourceType === 'external') continue;
 
     const publicVideo = path.resolve(PUBLIC_GIFTS_DIR, `${gift.id}.mp4`);
     const uploadVideo = path.resolve(UPLOADS_DIR, `${gift.id}.mp4`);
-    const publicThumb = path.resolve(PUBLIC_THUMBS_DIR, `${gift.id}.jpg`);
-    const uploadThumb = path.resolve(THUMBNAILS_DIR, `${gift.id}.jpg`);
 
-    // Deduplicate merged storage files
     if (gift.merged && fs.existsSync(publicVideo) && fs.existsSync(uploadVideo)) {
       fs.unlinkSync(uploadVideo);
       dedupedCount += 1;
-    }
-    if (gift.merged && fs.existsSync(publicThumb) && fs.existsSync(uploadThumb)) {
-      fs.unlinkSync(uploadThumb);
     }
 
     const activeVideo = fs.existsSync(publicVideo)
@@ -135,30 +209,43 @@ async function run() {
           mEntry.width = gift.width;
           mEntry.height = gift.height;
         }
-        console.log(
-          `${gift.id}: ${(beforeSize / 1024).toFixed(0)}KB -> ${(res.optimizedSize / 1024).toFixed(0)}KB (total -${gift.savedPercent}%) | SSIM=${res.ssim} | ${res.width}x${res.height}`,
-        );
       } else {
         removeIfExists(tmpOut);
       }
     }
+  }
 
-    const activeThumb = fs.existsSync(publicThumb)
-      ? publicThumb
-      : fs.existsSync(uploadThumb)
-        ? uploadThumb
-        : null;
-    if (activeThumb) {
-      const tRes = await compressThumbnailJpeg(activeThumb);
-      if (tRes.savedBytes > 0) compressedThumbs += 1;
+  // 4) Perceptually compress all thumbnails concurrently (progressive 200p, quality 63, metadata stripped)
+  const CONCURRENCY = 8;
+  let idx = 0;
+  async function thumbWorker() {
+    while (true) {
+      const cur = idx++;
+      if (cur >= thumbTargets.length) break;
+      const tRes = await compressThumbnailJpeg(thumbTargets[cur]);
+      if (tRes.savedBytes > 0) {
+        compressedThumbs += 1;
+        thumbSavedBytes += tRes.savedBytes;
+      }
     }
+  }
+  await Promise.all(Array.from({length: CONCURRENCY}, () => thumbWorker()));
+
+  // 5) Remove duplicate Base64 public/thumbs packs when every thumbnail exists directly in public/thumbnails
+  const allThumbsOnDisk = db.gifts.every((g) =>
+    fs.existsSync(path.resolve(PUBLIC_THUMBS_DIR, `${g.id}.jpg`)),
+  );
+  if (allThumbsOnDisk && fs.existsSync(PACKED_THUMBS_DIR)) {
+    removeIfExists(PACKED_THUMBS_DIR);
+    dedupedCount += 1;
   }
 
   removeIfExists(TMP_DIR);
 
-  // Sync compact JSON & direct embeddedGifts.ts
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+  // 6) Sync compact JSON & direct embeddedGifts.ts
+  fs.writeFileSync(DB_PATH, JSON.stringify(db));
   fs.writeFileSync(PUBLIC_MANIFEST_PATH, JSON.stringify(manifest));
+  fs.writeFileSync(SRC_GIFTS_JSON_PATH, JSON.stringify(manifest));
 
   const rows = manifest.map((entry) => {
     const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file);
@@ -216,12 +303,12 @@ async function run() {
   fs.writeFileSync(SRC_EMBEDDED_TS_PATH, embeddedContent);
 
   const afterProjectAssetsBytes =
-    dirSize(STORAGE_DIR) + dirSize(PUBLIC_DIR) + dirSize(SRC_ASSETS_GIFTS_DIR) + dirSize(SRC_ASSETS_THUMBS_DIR);
+    dirSize(STORAGE_DIR) + dirSize(PUBLIC_DIR) + dirSize(SRC_ASSETS_DIR);
 
   console.log('\n--- PROJECT COMPRESSION SUMMARY ---');
-  console.log(`Deduped files     : ${dedupedCount}`);
+  console.log(`Deduped/pruned    : ${dedupedCount}`);
   console.log(`Compressed videos : ${compressedVideos}`);
-  console.log(`Compressed thumbs : ${compressedThumbs}`);
+  console.log(`Compressed thumbs : ${compressedThumbs} (saved ${(thumbSavedBytes / (1024 * 1024)).toFixed(2)} MB)`);
   console.log(`Assets Before     : ${(beforeProjectAssetsBytes / (1024 * 1024)).toFixed(2)} MB`);
   console.log(`Assets After      : ${(afterProjectAssetsBytes / (1024 * 1024)).toFixed(2)} MB`);
 }
