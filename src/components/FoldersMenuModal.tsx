@@ -214,16 +214,19 @@ export function FoldersMenuModal({
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <a
                   href={previewFolder.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download={
-                    isDirectDownloadFile(previewFolder.url) ? previewFolder.title : undefined
-                  }
+                  {...(isDirectDownloadFile(previewFolder.url)
+                    ? {
+                        download:
+                          previewFolder.url.split('/').pop()?.split('?')[0] || previewFolder.title,
+                      }
+                    : {target: '_blank', rel: 'noopener noreferrer'})}
                   className="flex-1 h-11 px-4 rounded-xl accent-gradient-bg text-[#04120F] font-bold text-sm inline-flex items-center justify-center gap-2 shadow-[0_8px_24px_rgba(45,212,191,0.25)] transition-all"
                 >
                   <Download className="w-4 h-4" />
                   <span>{isAr ? 'تنزيل الفولدر' : 'Download Folder'}</span>
-                  <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                  {!isDirectDownloadFile(previewFolder.url) && (
+                    <ExternalLink className="w-3.5 h-3.5 opacity-75" />
+                  )}
                 </a>
 
                 <button
@@ -318,9 +321,9 @@ export function FoldersMenuModal({
 
                       <a
                         href={folder.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        download={isDirectDownloadFile(folder.url) ? folder.title : undefined}
+                        {...(isDirectDownloadFile(folder.url)
+                          ? {download: folder.url.split('/').pop()?.split('?')[0] || folder.title}
+                          : {target: '_blank', rel: 'noopener noreferrer'})}
                         className="flex-1 sm:flex-none h-9 px-3.5 rounded-lg accent-gradient-bg text-[#04120F] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all"
                       >
                         <Download className="w-3.5 h-3.5" />

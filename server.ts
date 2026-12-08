@@ -2519,6 +2519,29 @@ async function startServer() {
     }
 
     const folders = readFolders();
+    const canonFolderUrl = (() => {
+      try {
+        return new URL(rawUrl).toString();
+      } catch {
+        return rawUrl;
+      }
+    })();
+    const duplicateFolder = folders.find((f) => {
+      try {
+        return new URL(f.url).toString() === canonFolderUrl;
+      } catch {
+        return f.url.trim() === rawUrl;
+      }
+    });
+    if (duplicateFolder) {
+      res.status(409).json({
+        error: `التكرار غير مسموح: رابط الفولدر مضاف بالفعل باسم "${duplicateFolder.title}"`,
+        duplicate: true,
+        existingId: duplicateFolder.id,
+      });
+      return;
+    }
+
     const id = `FOLDER_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
     const folder: ResourceFolderLink = {
       id,

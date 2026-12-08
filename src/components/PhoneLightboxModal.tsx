@@ -190,23 +190,23 @@ export function PhoneLightboxModal({
 
       {/* Main Centered Two-Column Showcase */}
       <div
-        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 md:gap-12 items-center my-auto"
+        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-4 sm:gap-8 md:gap-12 items-center my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Phone Mockup Stage with Orbital Glow */}
-        <div className="md:col-span-6 relative flex items-center justify-center py-2 sm:py-4">
+        <div className="md:col-span-6 relative flex items-center justify-center py-1 sm:py-4">
           {/* Subtle Orbital Rings behind Phone */}
           <div
-            className="pointer-events-none absolute w-[280px] sm:w-[360px] h-[130px] sm:h-[160px] rounded-full phone-orbital-ring -rotate-12 opacity-60"
+            className="pointer-events-none absolute w-[260px] sm:w-[360px] h-[120px] sm:h-[160px] rounded-full phone-orbital-ring -rotate-12 opacity-60"
             aria-hidden="true"
           />
           <div
-            className="pointer-events-none absolute w-[240px] sm:w-[290px] h-[240px] sm:h-[290px] rounded-full bg-[#2DD4BF]/12 blur-[70px]"
+            className="pointer-events-none absolute w-[220px] sm:w-[290px] h-[220px] sm:h-[290px] rounded-full bg-[#2DD4BF]/12 blur-[70px]"
             aria-hidden="true"
           />
 
           {/* Smartphone Bezel */}
-          <div className="relative z-10 w-[224px] sm:w-[292px] h-[432px] sm:h-[570px] rounded-[36px] sm:rounded-[42px] p-2 sm:p-2.5 bg-gradient-to-b from-[#202D40] via-[#101826] to-[#0A101B] border border-white/[0.18] shadow-[0_30px_90px_rgba(0,0,0,0.9),0_0_60px_rgba(45,212,191,0.14)]">
+          <div className="relative z-10 w-[212px] sm:w-[292px] h-[392px] sm:h-[570px] rounded-[34px] sm:rounded-[42px] p-2 sm:p-2.5 bg-gradient-to-b from-[#202D40] via-[#101826] to-[#0A101B] border border-white/[0.18] shadow-[0_30px_90px_rgba(0,0,0,0.9),0_0_60px_rgba(45,212,191,0.14)]">
             {/* Dynamic Island */}
             <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-16 sm:w-20 h-3.5 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
 
@@ -299,78 +299,13 @@ export function PhoneLightboxModal({
                   className="w-full h-full object-contain bg-[#04070D] pointer-events-none select-none"
                 />
               )}
-
-              {/* Subtle Top Micro Header inside Phone */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-20 bg-gradient-to-b from-black/70 to-transparent px-4 pt-9 flex items-start justify-between">
-                <span className="font-code text-[9px] tracking-[0.16em] text-white/75 uppercase">
-                  AHMED EFFECTS
-                </span>
-                <span className="font-code text-[9px] text-[#5EEAD4]/90 uppercase">
-                  {gift.format}
-                </span>
-              </div>
-
-              {/* Bottom ID Capsule inside Phone Screen matching 00:19–00:24 */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/85 to-transparent flex items-end justify-center pb-5">
-                <span
-                  className="px-4 py-1 rounded-full bg-black/75 border border-[#2DD4BF]/40 font-code text-[11px] font-semibold text-[#5EEAD4] backdrop-blur-md"
-                  dir="ltr"
-                >
-                  {gift.id}
-                </span>
-              </div>
             </div>
           </div>
         </div>
 
-        {/* Right Technical Details & Action Controls */}
-        <div className="md:col-span-6 max-w-sm w-full mx-auto space-y-4 sm:space-y-6">
-          <div className="text-center md:text-start">
-            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
-              {isAr ? 'تأثير مباشر' : 'LIVE EFFECT'}
-            </p>
-            <h2
-              id="phone-lightbox-id"
-              className="font-code text-2xl sm:text-4xl font-bold text-white mt-1 sm:mt-1.5 tracking-tight"
-              dir="ltr"
-            >
-              {gift.id}
-            </h2>
-            <p className="text-sm text-slate-300 mt-1 sm:mt-1.5 font-medium">{gift.name}</p>
-
-            {/* Quiet unboxed metadata line */}
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-slate-400 mt-3">
-              <span>{categoryName}</span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
-              <span>{isAr ? 'ملء الشاشة' : 'Full screen'}</span>
-              {gift.width && gift.height && (
-                <>
-                  <span aria-hidden="true" className="text-slate-600">
-                    ·
-                  </span>
-                  <span className="font-code" dir="ltr">
-                    {gift.width}×{gift.height}
-                  </span>
-                </>
-              )}
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
-              <span className="font-code">{formatBytes(gift.size)}</span>
-            </div>
-          </div>
-
-          {/* Full duration hairline row */}
-          <div className="py-3.5 border-y border-white/[0.08] flex items-center justify-between text-xs">
-            <span className="text-slate-400">{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
-            <span className="font-code text-sm font-semibold text-white tabular-nums" dir="ltr">
-              {gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—'}
-            </span>
-          </div>
-
-          {/* Carousel Prev / Counter / Next matching 00:20–00:24 */}
+        {/* Controls Directly Under Video + ID & Details Underneath */}
+        <div className="md:col-span-6 max-w-sm w-full mx-auto space-y-4 sm:space-y-5">
+          {/* 1. Carousel Prev / Counter / Next */}
           <div className="flex items-center justify-between gap-4" dir="ltr">
             <button
               type="button"
@@ -397,7 +332,7 @@ export function PhoneLightboxModal({
             </button>
           </div>
 
-          {/* Signature Primary Gradient CTA + Direct Download MP4 */}
+          {/* 2. Signature Primary Gradient CTA + Direct Download MP4 */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <button
               type="button"
@@ -447,6 +382,52 @@ export function PhoneLightboxModal({
                 <span>{isAr ? 'تنزيل الفيديو' : 'Download MP4'}</span>
               </button>
             )}
+          </div>
+
+          {/* 3. Gift ID & Details placed below the action buttons */}
+          <div className="pt-3 border-t border-white/[0.08] text-center md:text-start">
+            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
+              {isAr ? 'تأثير مباشر' : 'LIVE EFFECT'}
+            </p>
+            <h2
+              id="phone-lightbox-id"
+              className="font-code text-2xl sm:text-3xl font-bold text-white mt-1 tracking-tight"
+              dir="ltr"
+            >
+              {gift.id}
+            </h2>
+            <p className="text-sm text-slate-300 mt-1 font-medium">{gift.name}</p>
+
+            {/* Quiet unboxed metadata line */}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-slate-400 mt-2.5">
+              <span>{categoryName}</span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span>{isAr ? 'ملء الشاشة' : 'Full screen'}</span>
+              {gift.width && gift.height && (
+                <>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                  <span className="font-code" dir="ltr">
+                    {gift.width}×{gift.height}
+                  </span>
+                </>
+              )}
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span className="font-code">{formatBytes(gift.size)}</span>
+            </div>
+          </div>
+
+          {/* 4. Full duration hairline row */}
+          <div className="py-3 border-y border-white/[0.08] flex items-center justify-between text-xs">
+            <span className="text-slate-400">{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
+            <span className="font-code text-sm font-semibold text-white tabular-nums" dir="ltr">
+              {gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—'}
+            </span>
           </div>
 
           {/* Compact Circular Utility Controls matching bottom icons in 00:24 */}

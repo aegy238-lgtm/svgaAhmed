@@ -8538,5 +8538,13 @@
       "videoAvailable": true
     }
   ],
-  "folders": []
+  "folders": [
+    {
+      "id": "FOLDER_MLFAT_ALAKHTBAR",
+      "title": "ملفات الاختبار",
+      "url": "https://basepic.com/iEUzMb8V/mlfat-alakhtbar.zip",
+      "description": "ملف مضغوط ZIP جاهز للمعاينة والتنزيل المباشر (10.4 MB)",
+      "createdAt": "2026-12-08T16:44:00.000Z"
+    }
+  ]
 }
