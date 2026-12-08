@@ -138,6 +138,20 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\/api\/cover\/GIFT_\d{6,}/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ahmed-gifts-server-covers-v1',
+                expiration: {
+                  maxEntries: 600,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
           ],
         },
         devOptions: {
@@ -165,6 +179,14 @@ export default defineConfig(() => {
               id.includes('node_modules/scheduler/')
             ) {
               return 'vendor-react';
+            }
+            if (
+              id.includes('/src/data/gift-parts/') ||
+              id.includes('/src/data/embeddedGifts') ||
+              id.includes('\\src\\data\\gift-parts\\') ||
+              id.includes('\\src\\data\\embeddedGifts')
+            ) {
+              return 'vendor-catalog';
             }
             if (id.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';

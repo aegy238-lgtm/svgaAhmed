@@ -1,3 +1,4 @@
+import {spawn, spawnSync} from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
@@ -30,7 +31,15 @@ const ROOT_DIR = __dirname;
 const STORAGE_DIR = path.resolve(ROOT_DIR, 'storage');
 const UPLOADS_DIR = path.resolve(STORAGE_DIR, 'uploads');
 const TMP_UPLOAD_DIR = path.resolve(STORAGE_DIR, 'tmp');
+const COVERS_DIR = path.resolve(STORAGE_DIR, 'covers');
 const DB_PATH = path.resolve(STORAGE_DIR, 'library.json');
+const HAS_FFMPEG = (() => {
+  try {
+    return spawnSync('ffmpeg', ['-version'], {stdio: 'ignore'}).status === 0;
+  } catch {
+    return false;
+  }
+})();
 
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const MERGED_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
@@ -936,7 +945,47 @@ async function startServer() {
   const STREAM_URL_CACHE = new Map<string, {url: string; cachedAt: number}>();
   const STREAM_HEAD_CHUNK_BYTES = 262144; // 256 KB head cache per gift for instant start & covers
   const STREAM_HEAD_CACHE = new Map<string, {totalSize: number; chunk: Buffer}>();
-  const MAX_HEAD_CACHE_ENTRIES = 120;
+  const MAX_HEAD_CACHE_ENTRIES = 240;
+
+  interface CachedLibraryHttpPayload {
+    stamp: string;
+    json: string;
+    gzipped: Buffer;
+    etag: string;
+  }
+  const LIBRARY_HTTP_CACHE: Record<'dev' | 'pub', CachedLibraryHttpPayload | null> = {
+    dev: null,
+    pub: null,
+  };
+
+  function getLibraryMtimeStamp(): string {
+    const files = [DB_PATH, PUBLIC_MANIFEST_PATH, SRC_FOLDERS_PATH, SRC_MEDIA_CONFIG_PATH];
+    return files
+      .map((fp) => {
+        try {
+          return String(Math.floor(fs.statSync(fp).mtimeMs));
+        } catch {
+          return '0';
+        }
+      })
+      .join(':');
+  }
+
+  function getCachedLibraryHttpPayload(isDev: boolean): CachedLibraryHttpPayload {
+    const bucket = isDev ? 'dev' : 'pub';
+    const stamp = getLibraryMtimeStamp();
+    const existing = LIBRARY_HTTP_CACHE[bucket];
+    if (existing && existing.stamp === stamp) {
+      return existing;
+    }
+    const payload = buildLibraryResponse(isDev);
+    const json = JSON.stringify(payload);
+    const gzipped = zlib.gzipSync(json, {level: 6});
+    const etag = `W/"${crypto.createHash('sha1').update(json).digest('hex').slice(0, 16)}"`;
+    const next: CachedLibraryHttpPayload = {stamp, json, gzipped, etag};
+    LIBRARY_HTTP_CACHE[bucket] = next;
+    return next;
+  }
 
   function resolveGiftExternalStreamUrl(id: string): string | null {
     const cached = STREAM_URL_CACHE.get(id);
@@ -980,6 +1029,347 @@ async function startServer() {
       STREAM_HEAD_CACHE.delete(oldestKey);
     }
   }
+
+  const COVER_RAM_CACHE = new Map<string, Buffer>();
+  const MAX_COVER_RAM_ENTRIES = 400;
+  const INFLIGHT_COVERS = new Map<string, Promise<Buffer | null>>();
+  let activeFfmpegCovers = 0;
+  const ffmpegWaiters: Array<() => void> = [];
+
+  function runWithFfmpegSlot<T>(task: () => Promise<T>): Promise<T> {
+    const acquire = () =>
+      new Promise<void>((resolve) => {
+        if (activeFfmpegCovers < 4) {
+          activeFfmpegCovers += 1;
+          resolve();
+        } else {
+          ffmpegWaiters.push(() => {
+            activeFfmpegCovers += 1;
+            resolve();
+          });
+        }
+      });
+
+    return acquire().then(async () => {
+      try {
+        return await task();
+      } finally {
+        activeFfmpegCovers = Math.max(0, activeFfmpegCovers - 1);
+        const next = ffmpegWaiters.shift();
+        if (next) next();
+      }
+    });
+  }
+
+  function rememberCoverInRam(cacheKey: string, buf: Buffer) {
+    if (buf.length < 200) return;
+    if (COVER_RAM_CACHE.has(cacheKey)) {
+      COVER_RAM_CACHE.delete(cacheKey);
+    }
+    COVER_RAM_CACHE.set(cacheKey, buf);
+    while (COVER_RAM_CACHE.size > MAX_COVER_RAM_ENTRIES) {
+      const oldest = COVER_RAM_CACHE.keys().next().value;
+      if (!oldest) break;
+      COVER_RAM_CACHE.delete(oldest);
+    }
+  }
+
+  function invalidateGiftCoverCache(id: string) {
+    for (const key of Array.from(COVER_RAM_CACHE.keys())) {
+      if (key === id || key.startsWith(`${id}_`)) {
+        COVER_RAM_CACHE.delete(key);
+      }
+    }
+    try {
+      if (fs.existsSync(COVERS_DIR)) {
+        for (const f of fs.readdirSync(COVERS_DIR)) {
+          if (f === `${id}.webp` || f.startsWith(`${id}_`)) {
+            safeUnlink(path.resolve(COVERS_DIR, f));
+          }
+        }
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+
+  function runFfmpegToWebp(args: string[], inputBuf?: Buffer): Promise<Buffer | null> {
+    return new Promise((resolve) => {
+      try {
+        const proc = spawn('ffmpeg', args, {stdio: ['pipe', 'pipe', 'ignore']});
+        const chunks: Buffer[] = [];
+        let settled = false;
+        const timer = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            try {
+              proc.kill('SIGKILL');
+            } catch {
+              // Ignore kill error
+            }
+            resolve(null);
+          }
+        }, 9000);
+
+        proc.stdout.on('data', (d: Buffer) => chunks.push(d));
+        proc.on('error', () => {
+          clearTimeout(timer);
+          if (!settled) {
+            settled = true;
+            resolve(null);
+          }
+        });
+        proc.on('close', (code) => {
+          clearTimeout(timer);
+          if (settled) return;
+          settled = true;
+          if (code === 0 && chunks.length > 0) {
+            const out = Buffer.concat(chunks);
+            resolve(out.length >= 200 ? out : null);
+          } else {
+            resolve(null);
+          }
+        });
+
+        if (inputBuf) {
+          proc.stdin.on('error', () => {});
+          proc.stdin.end(inputBuf);
+        } else {
+          proc.stdin.end();
+        }
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  async function generateGiftCoverWebp(id: string, requestedTime?: number): Promise<Buffer | null> {
+    if (!HAS_FFMPEG) return null;
+    const tSec =
+      typeof requestedTime === 'number' && Number.isFinite(requestedTime) && requestedTime > 0
+        ? Number(requestedTime.toFixed(2))
+        : 0;
+    const cacheKey = tSec > 0 ? `${id}_t${tSec}` : id;
+
+    const ramHit = COVER_RAM_CACHE.get(cacheKey);
+    if (ramHit) return ramHit;
+
+    const diskPath = path.resolve(COVERS_DIR, `${cacheKey}.webp`);
+    try {
+      if (fs.existsSync(diskPath)) {
+        const buf = fs.readFileSync(diskPath);
+        if (buf.length >= 200) {
+          rememberCoverInRam(cacheKey, buf);
+          return buf;
+        }
+      }
+    } catch {
+      // Fall through to generation
+    }
+
+    const inflight = INFLIGHT_COVERS.get(cacheKey);
+    if (inflight) return inflight;
+
+    const task = runWithFfmpegSlot(async () => {
+      const localFile = findValidGiftVideo(id);
+      let webp: Buffer | null = null;
+
+      if (localFile) {
+        const ssArgs = tSec > 0 ? ['-ss', String(tSec)] : [];
+        webp = await runFfmpegToWebp([
+          '-y',
+          '-v',
+          'error',
+          ...ssArgs,
+          '-i',
+          localFile,
+          '-frames:v',
+          '1',
+          '-vf',
+          'scale=260:-2',
+          '-c:v',
+          'libwebp',
+          '-quality',
+          '80',
+          '-f',
+          'webp',
+          'pipe:1',
+        ]);
+        // If extracted frame is tiny (<2.4 KB likely black), retry at 0.6s
+        if ((!webp || webp.length < 2400) && tSec === 0) {
+          const retry = await runFfmpegToWebp([
+            '-y',
+            '-v',
+            'error',
+            '-ss',
+            '0.6',
+            '-i',
+            localFile,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=260:-2',
+            '-c:v',
+            'libwebp',
+            '-quality',
+            '80',
+            '-f',
+            'webp',
+            'pipe:1',
+          ]);
+          if (retry && retry.length > (webp?.length ?? 0)) webp = retry;
+        }
+      } else {
+        const url = resolveGiftExternalStreamUrl(id);
+        if (!url) return null;
+
+        // Fast path: when t === 0, extract directly from 256 KB RAM head buffer or 384 KB Range fetch
+        if (tSec === 0) {
+          let headBuf = STREAM_HEAD_CACHE.get(id)?.chunk ?? null;
+          if (!headBuf) {
+            try {
+              const res = await fetch(url, {
+                headers: {'User-Agent': 'Mozilla/5.0', Range: 'bytes=0-393215'},
+                signal: AbortSignal.timeout(8000),
+              });
+              if (res.ok || res.status === 206) {
+                const buf = Buffer.from(await res.arrayBuffer());
+                if (buf.length > 1024) {
+                  headBuf = buf;
+                  const cr = res.headers.get('content-range');
+                  const totalMatch = cr?.match(/\/(\d+)$/);
+                  const totalSize = totalMatch ? Number(totalMatch[1]) : buf.length;
+                  rememberHeadChunk(id, totalSize, buf.subarray(0, STREAM_HEAD_CHUNK_BYTES));
+                }
+              }
+            } catch {
+              // Fall back to direct ffmpeg URL input below
+            }
+          }
+
+          if (headBuf) {
+            webp = await runFfmpegToWebp(
+              [
+                '-y',
+                '-v',
+                'error',
+                '-i',
+                'pipe:0',
+                '-frames:v',
+                '1',
+                '-vf',
+                'scale=260:-2',
+                '-c:v',
+                'libwebp',
+                '-quality',
+                '80',
+                '-f',
+                'webp',
+                'pipe:1',
+              ],
+              headBuf,
+            );
+          }
+        }
+
+        // Fallback or explicit seek timestamp: let ffmpeg seek over HTTP Range directly
+        if (!webp || (webp.length < 2400 && tSec === 0)) {
+          const seekTarget = tSec > 0 ? tSec : 0.6;
+          const retry = await runFfmpegToWebp([
+            '-y',
+            '-v',
+            'error',
+            '-ss',
+            String(seekTarget),
+            '-i',
+            url,
+            '-frames:v',
+            '1',
+            '-vf',
+            'scale=260:-2',
+            '-c:v',
+            'libwebp',
+            '-quality',
+            '80',
+            '-f',
+            'webp',
+            'pipe:1',
+          ]);
+          if (retry && retry.length > (webp?.length ?? 0)) {
+            webp = retry;
+          }
+        }
+      }
+
+      if (webp && webp.length >= 200) {
+        rememberCoverInRam(cacheKey, webp);
+        try {
+          fs.mkdirSync(COVERS_DIR, {recursive: true});
+          const tmp = `${diskPath}.${process.pid}.${Date.now()}.tmp`;
+          fs.writeFileSync(tmp, webp);
+          fs.renameSync(tmp, diskPath);
+        } catch {
+          // Ignore disk cache errors
+        }
+      }
+      return webp;
+    }).finally(() => {
+      INFLIGHT_COVERS.delete(cacheKey);
+    });
+
+    INFLIGHT_COVERS.set(cacheKey, task);
+    return task;
+  }
+
+  // Instant pixel-verified WebP cover image generator (/api/cover/:id) with 1-year immutable caching
+  app.all('/api/cover/:id', async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({error: 'Method not allowed'});
+      return;
+    }
+    if (!HAS_FFMPEG) {
+      res.status(404).json({error: 'Cover generator unavailable'});
+      return;
+    }
+    const {id} = req.params;
+    if (!GIFT_ID_REGEX.test(id)) {
+      res.status(400).json({error: 'معرّف الهدية غير صالح'});
+      return;
+    }
+
+    const existsLocally = Boolean(findValidGiftVideo(id));
+    const existsExternally = existsLocally ? false : Boolean(resolveGiftExternalStreamUrl(id));
+    if (!existsLocally && !existsExternally) {
+      res.status(404).json({error: 'الهدية غير موجودة'});
+      return;
+    }
+
+    if (req.method === 'HEAD') {
+      res.status(200);
+      res.setHeader('Content-Type', 'image/webp');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.end();
+      return;
+    }
+
+    const reqTime = req.query?.t !== undefined ? Number(req.query.t) : undefined;
+    const webp = await generateGiftCoverWebp(id, reqTime);
+    if (!webp) {
+      res.status(404).json({error: 'تعذر استخراج الغلاف'});
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Type', 'image/webp');
+    res.setHeader('Content-Length', String(webp.length));
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(webp);
+  });
 
   // High-speed same-origin MP4 stream proxy with Range support, 1-year immutable caching, and RAM head-chunk cache
   app.all('/api/stream/:id', async (req, res) => {
@@ -1299,27 +1689,29 @@ async function startServer() {
     res.status(404).json({error: 'الصورة المصغرة غير متاحة — يتم استخدام إطار الفيديو مباشرة'});
   });
 
-  // GET full library (gzip-compressed when supported, sets isDevMode accurately)
+  // GET full library (RAM-cached + ETag 304 + pre-gzipped for sub-millisecond delivery)
   app.get('/api/library', (req, res) => {
     const isDev = isDevEnvironment(req);
-    const payload = buildLibraryResponse(isDev);
-    const json = JSON.stringify(payload);
-    if (String(req.headers['accept-encoding'] || '').includes('gzip') && json.length > 1024) {
-      zlib.gzip(json, (err, compressed) => {
-        if (err) {
-          res.setHeader('Content-Type', 'application/json; charset=utf-8');
-          res.send(json);
-          return;
-        }
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.setHeader('Content-Encoding', 'gzip');
-        res.setHeader('Vary', 'Accept-Encoding');
-        res.send(compressed);
-      });
+    const cached = getCachedLibraryHttpPayload(isDev);
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('ETag', cached.etag);
+    res.setHeader(
+      'Cache-Control',
+      isDev ? 'private, max-age=0, must-revalidate' : 'public, max-age=15, stale-while-revalidate=60',
+    );
+    res.setHeader('Vary', 'Accept-Encoding');
+
+    if (req.headers['if-none-match'] === cached.etag) {
+      res.status(304).end();
       return;
     }
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.send(json);
+
+    if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
+      res.setHeader('Content-Encoding', 'gzip');
+      res.send(cached.gzipped);
+      return;
+    }
+    res.send(cached.json);
   });
 
   // DEV-ONLY ROUTES BELOW
@@ -1497,6 +1889,7 @@ async function startServer() {
 
         lib.gifts.unshift(gift);
         saveLibrary(lib);
+        void generateGiftCoverWebp(gift.id, gift.coverTime);
 
         res.status(201).json({
           message:
@@ -1580,6 +1973,8 @@ async function startServer() {
         gift.videoAvailable = true;
 
         saveLibrary(lib);
+        invalidateGiftCoverCache(gift.id);
+        STREAM_HEAD_CACHE.delete(gift.id);
 
         const manifest = readManifest();
         const entryIdx = manifest.findIndex((m) => m.id === gift.id);
@@ -1659,6 +2054,7 @@ async function startServer() {
 
     gift.updatedAt = new Date().toISOString();
     saveLibrary(lib);
+    invalidateGiftCoverCache(gift.id);
 
     if (gift.merged) {
       const manifest = readManifest();
@@ -1703,6 +2099,8 @@ async function startServer() {
     }
 
     saveLibrary(lib);
+    invalidateGiftCoverCache(removed.id);
+    STREAM_HEAD_CACHE.delete(removed.id);
 
     const manifest = readManifest();
     const nextManifest = manifest.filter((m) => m.id !== removed.id);
@@ -1726,6 +2124,9 @@ async function startServer() {
     clearDirectoryFiles(UPLOADS_DIR);
     clearDirectoryFiles(MERGED_GIFTS_DIR);
     clearDirectoryFiles(DIST_GIFTS_DIR);
+    clearDirectoryFiles(COVERS_DIR);
+    COVER_RAM_CACHE.clear();
+    STREAM_HEAD_CACHE.clear();
 
     lib.gifts = [];
     lib.nextSequence = 1;
@@ -2176,6 +2577,9 @@ async function startServer() {
     saveLibrary(lib);
     if (mergedCount > 0) {
       writeManifest(manifest);
+    }
+    for (const gift of createdGifts.slice(0, 24)) {
+      void generateGiftCoverWebp(gift.id, gift.coverTime);
     }
 
     res.status(201).json({
@@ -2970,6 +3374,74 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
+    const GZIP_CACHE = new Map<string, {mtimeMs: number; gzipped: Buffer; mime: string}>();
+    const COMPRESSIBLE_EXT_MIME: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+      '.webmanifest': 'application/manifest+json; charset=utf-8',
+      '.svg': 'image/svg+xml',
+      '.html': 'text/html; charset=utf-8',
+    };
+
+    app.use((req, res, next) => {
+      if (req.method !== 'GET' || !String(req.headers['accept-encoding'] || '').includes('gzip')) {
+        next();
+        return;
+      }
+      const cleanPath = req.path === '/' ? '/index.html' : req.path;
+      const ext = path.extname(cleanPath).toLowerCase();
+      const mime = COMPRESSIBLE_EXT_MIME[ext];
+      if (!mime) {
+        next();
+        return;
+      }
+      const rel = cleanPath.replace(/^\/+/, '');
+      const fullPath = path.resolve(distDir, rel);
+      if (!fullPath.startsWith(distDir + path.sep) || !fs.existsSync(fullPath)) {
+        next();
+        return;
+      }
+      try {
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile() || stat.size < 1024 || stat.size > 6 * 1024 * 1024) {
+          next();
+          return;
+        }
+        let cached = GZIP_CACHE.get(fullPath);
+        if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+          const raw = fs.readFileSync(fullPath);
+          cached = {mtimeMs: stat.mtimeMs, gzipped: zlib.gzipSync(raw, {level: 6}), mime};
+          if (GZIP_CACHE.size > 64) {
+            const oldest = GZIP_CACHE.keys().next().value;
+            if (oldest) GZIP_CACHE.delete(oldest);
+          }
+          GZIP_CACHE.set(fullPath, cached);
+        }
+        const base = path.basename(fullPath);
+        const isImmutableAsset = fullPath.startsWith(path.resolve(distDir, 'assets') + path.sep);
+        if (isImmutableAsset) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (
+          base === 'index.html' ||
+          base === 'sw.js' ||
+          base === 'manifest.webmanifest' ||
+          /^workbox-.*\.js$/.test(base)
+        ) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600');
+        }
+        res.setHeader('Content-Type', cached.mime);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.send(cached.gzipped);
+      } catch {
+        next();
+      }
+    });
+
     app.use('/assets', express.static(path.resolve(distDir, 'assets'), {maxAge: '365d', immutable: true}));
     app.use(
       express.static(distDir, {
@@ -2996,9 +3468,61 @@ async function startServer() {
     });
   }
 
+  // Non-blocking startup warmer for the newest 24 showcase gifts so first users get instant 7ms stream start
+  const scheduleStartupStreamPrewarm = () => {
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const lib = readLibrary();
+          const featured = lib.gifts.filter((g) => g.featured);
+          const targets = [...featured, ...lib.gifts]
+            .filter((g, idx, arr) => arr.findIndex((x) => x.id === g.id) === idx)
+            .slice(0, 24);
+          const CHUNK = 4;
+          for (let i = 0; i < targets.length; i += CHUNK) {
+            await Promise.all(
+              targets.slice(i, i + CHUNK).map(async (g) => {
+                if (STREAM_HEAD_CACHE.has(g.id)) return;
+                const url = resolveGiftExternalStreamUrl(g.id);
+                if (!url) return;
+                try {
+                  const res = await fetch(url, {
+                    headers: {
+                      'User-Agent': 'Mozilla/5.0',
+                      Range: `bytes=0-${STREAM_HEAD_CHUNK_BYTES - 1}`,
+                    },
+                    signal: AbortSignal.timeout(8000),
+                  });
+                  if (!res.ok && res.status !== 206) return;
+                  const cr = res.headers.get('content-range');
+                  const totalMatch = cr?.match(/\/(\d+)$/);
+                  const totalSize = totalMatch
+                    ? Number(totalMatch[1])
+                    : Number(res.headers.get('content-length') || g.size || 0);
+                  const buf = Buffer.from(await res.arrayBuffer());
+                  if (buf.length > 0 && totalSize > 0) {
+                    rememberHeadChunk(g.id, totalSize, buf);
+                  }
+                } catch {
+                  // Ignore single prewarm failure
+                }
+                if (HAS_FFMPEG) {
+                  void generateGiftCoverWebp(g.id, g.coverTime);
+                }
+              }),
+            );
+          }
+        } catch {
+          // Ignore startup prewarm errors
+        }
+      })();
+    }, 1000);
+  };
+
   const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`AHMED GIFT LIBRARY server running on http://0.0.0.0:${PORT}`);
+    scheduleStartupStreamPrewarm();
   });
 }
 

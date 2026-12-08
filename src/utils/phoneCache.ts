@@ -6,13 +6,23 @@ const STORE_NAME = 'snapshots';
 const LIBRARY_KEY = 'latest_library_v1';
 
 const VIDEO_CACHE_NAME = 'ahmed-gifts-videos-v1';
-const COVER_CACHE_NAME = 'ahmed-gifts-covers-v1';
+const COVER_CACHE_NAME = 'ahmed-gifts-covers-v2';
+const LEGACY_COVER_CACHE_NAME = 'ahmed-gifts-covers-v1';
 const VIDEO_META_STORAGE_KEY = 'ahmed_cached_videos_lru_v1';
 const MAX_CACHED_VIDEOS = 45;
 
 const memoryCoverUrls = new Map<string, string>();
+let cleanedLegacyCoverCache = false;
 let streamProxyAvailable: boolean | null = null;
 let streamProxyProbe: Promise<boolean> | null = null;
+let coverProxyAvailable: boolean | null = null;
+let coverProxyProbe: Promise<boolean> | null = null;
+
+function purgeLegacyCoverCacheOnce(): void {
+  if (cleanedLegacyCoverCache || typeof caches === 'undefined') return;
+  cleanedLegacyCoverCache = true;
+  void caches.delete(LEGACY_COVER_CACHE_NAME).catch(() => {});
+}
 
 function isKnownBackendHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -26,9 +36,26 @@ function isKnownBackendHost(): boolean {
   );
 }
 
+function isCoverHostLikelyAvailable(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h.endsWith('.run.app');
+}
+
 export function isStreamProxyLikelyAvailable(): boolean {
   if (streamProxyAvailable !== null) return streamProxyAvailable;
   return isKnownBackendHost();
+}
+
+export function isCoverProxyLikelyAvailable(): boolean {
+  if (coverProxyAvailable !== null) return coverProxyAvailable;
+  return isCoverHostLikelyAvailable();
+}
+
+export function markCoverProxyUnavailable(): void {
+  if (coverProxyAvailable === null) {
+    coverProxyAvailable = false;
+  }
 }
 
 export function probeStreamProxySupport(sampleGiftId = 'GIFT_000001'): Promise<boolean> {
@@ -59,8 +86,38 @@ export function probeStreamProxySupport(sampleGiftId = 'GIFT_000001'): Promise<b
   return streamProxyProbe;
 }
 
+export function probeCoverProxySupport(sampleGiftId = 'GIFT_000001'): Promise<boolean> {
+  if (coverProxyAvailable !== null) {
+    return Promise.resolve(coverProxyAvailable);
+  }
+  if (!coverProxyProbe) {
+    coverProxyProbe = fetch(`/api/cover/${encodeURIComponent(sampleGiftId)}`, {
+      method: 'HEAD',
+    })
+      .then((res) => {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        const ok = res.ok && ct.includes('image/') && !ct.includes('text/html');
+        coverProxyAvailable = ok;
+        return ok;
+      })
+      .catch(() => {
+        coverProxyAvailable = false;
+        return false;
+      });
+  }
+  return coverProxyProbe;
+}
+
 export function getSameOriginStreamUrl(giftId: string): string {
   return `/api/stream/${encodeURIComponent(giftId)}`;
+}
+
+export function getSameOriginCoverUrl(gift: Pick<Gift, 'id' | 'coverTime'>): string {
+  const base = `/api/cover/${encodeURIComponent(gift.id)}`;
+  if (typeof gift.coverTime === 'number' && Number.isFinite(gift.coverTime) && gift.coverTime > 0) {
+    return `${base}?t=${Number(gift.coverTime.toFixed(2))}`;
+  }
+  return base;
 }
 
 export function getPreferredPlayUrl(gift: Gift): string {
@@ -77,6 +134,7 @@ export function getMemoryCoverUrl(giftId: string): string | null {
 }
 
 export async function getCachedCoverUrl(giftId: string): Promise<string | null> {
+  purgeLegacyCoverCacheOnce();
   const inMem = memoryCoverUrls.get(giftId);
   if (inMem) return inMem;
   if (typeof caches === 'undefined') return null;
@@ -97,6 +155,7 @@ export async function getCachedCoverUrl(giftId: string): Promise<string | null> 
 }
 
 export async function saveCachedCoverBlob(giftId: string, blob: Blob): Promise<string | null> {
+  purgeLegacyCoverCacheOnce();
   if (blob.size < 120) return null;
   const existing = memoryCoverUrls.get(giftId);
   if (existing) return existing;
@@ -395,3 +454,48 @@ export async function cacheDownloadedVideoResponse(
     // Ignore quota errors
   }
 }
+
+let didScheduleInitialPrewarm = false;
+
+/**
+ * Quietly caches the top featured/newest gifts (Hero & top Visual Picks) into CacheStorage
+ * after initial page paint so opening them plays instantaneously (0ms).
+ */
+export function prewarmInitialGiftsInBackground(gifts: Gift[], maxCount = 4): void {
+  if (didScheduleInitialPrewarm || !gifts || gifts.length === 0) return;
+  if (typeof caches === 'undefined' || isDataSaverEnabled()) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  didScheduleInitialPrewarm = true;
+
+  const featured = gifts.filter((g) => g.featured);
+  const pool = [...featured, ...gifts];
+  const chosen: Gift[] = [];
+  const seen = new Set<string>();
+  for (const g of pool) {
+    if (!g || !g.id || seen.has(g.id)) continue;
+    seen.add(g.id);
+    chosen.push(g);
+    if (chosen.length >= maxCount) break;
+  }
+
+  const runPrewarm = () => {
+    void (async () => {
+      for (const gift of chosen) {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+        await cacheGiftVideoInBackground(gift);
+      }
+    })();
+  };
+
+  if (typeof window !== 'undefined') {
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: {timeout: number}) => number;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      win.requestIdleCallback(runPrewarm, {timeout: 2200});
+    } else {
+      window.setTimeout(runPrewarm, 1400);
+    }
+  }
+}
+

@@ -1,12 +1,12 @@
-const SLOT_SAFETY_TIMEOUT_MS = 2000;
-const URGENT_LOCK_MAX_MS = 1200;
-const MAX_WARM_POOL = 6;
+const SLOT_SAFETY_TIMEOUT_MS = 1400;
+const URGENT_LOCK_MAX_MS = 800;
+const MAX_WARM_POOL = 8;
 
 function getMaxConcurrentCovers(): number {
   if (typeof window !== 'undefined' && window.innerWidth < 768) {
-    return 4;
+    return 6;
   }
-  return 6;
+  return 10;
 }
 
 interface QueuedCoverTask {

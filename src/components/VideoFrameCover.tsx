@@ -6,6 +6,8 @@ import {computeGiftCoverTime} from '../utils/media';
 import {
   getCachedCoverUrl,
   getMemoryCoverUrl,
+  getSameOriginCoverUrl,
+  isCoverProxyLikelyAvailable,
   saveCachedCoverBlob,
 } from '../utils/phoneCache';
 import {
@@ -36,33 +38,43 @@ function isSameOriginSrc(src?: string): boolean {
   }
 }
 
-function isCanvasMostlyBlack(ctx: CanvasRenderingContext2D, w: number, h: number): boolean {
+interface CanvasFrameCheck {
+  hasPixels: boolean;
+  isBright: boolean;
+}
+
+function inspectCanvasFrame(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+): CanvasFrameCheck {
   try {
-    const samples = [
-      [0.25, 0.25],
-      [0.5, 0.25],
-      [0.75, 0.25],
-      [0.25, 0.5],
-      [0.5, 0.5],
-      [0.75, 0.5],
-      [0.25, 0.75],
-      [0.5, 0.75],
-      [0.75, 0.75],
-    ];
-    for (const [fx, fy] of samples) {
-      const data = ctx.getImageData(
-        Math.min(w - 1, Math.max(0, Math.floor(w * fx))),
-        Math.min(h - 1, Math.max(0, Math.floor(h * fy))),
-        1,
-        1,
-      ).data;
-      if (data[0] + data[1] + data[2] > 28) {
-        return false;
+    const imgData = ctx.getImageData(0, 0, w, h).data;
+    const cols = 10;
+    const rows = 10;
+    let totalSamples = 0;
+    let brightSamples = 0;
+    let opaqueSamples = 0;
+
+    for (let r = 0; r < rows; r += 1) {
+      const y = Math.min(h - 1, Math.floor(((r + 0.5) / rows) * h));
+      for (let c = 0; c < cols; c += 1) {
+        const x = Math.min(w - 1, Math.floor(((c + 0.5) / cols) * w));
+        const idx = (y * w + x) * 4;
+        const lum = imgData[idx] + imgData[idx + 1] + imgData[idx + 2];
+        const alpha = imgData[idx + 3];
+        totalSamples += 1;
+        if (alpha > 10) opaqueSamples += 1;
+        if (alpha > 10 && lum > 36) brightSamples += 1;
       }
     }
-    return true;
+
+    return {
+      hasPixels: opaqueSamples > 0,
+      isBright: totalSamples > 0 && brightSamples / totalSamples >= 0.03,
+    };
   } catch {
-    return false;
+    return {hasPixels: false, isBright: false};
   }
 }
 
@@ -79,7 +91,8 @@ export function VideoFrameCover({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playingRef = useRef(playing);
   const capturingRef = useRef(false);
-  const retriedBlackFrameRef = useRef(false);
+  const retryStageRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
 
   const explicitCoverTime =
     typeof gift?.coverTime === 'number' && Number.isFinite(gift.coverTime) && gift.coverTime > 0
@@ -93,6 +106,7 @@ export function VideoFrameCover({
   const [cachedCoverUrl, setCachedCoverUrl] = useState<string | null>(() =>
     gift ? getMemoryCoverUrl(gift.id) : null,
   );
+  const [serverCoverFailed, setServerCoverFailed] = useState(false);
   const [hasEntered, setHasEntered] = useState(!lazy);
   const [slotGranted, setSlotGranted] = useState(
     () => !lazy || (gift ? hasLoadedCover(gift.id) : false),
@@ -103,8 +117,18 @@ export function VideoFrameCover({
 
   playingRef.current = playing;
 
-  // Hydrate cover image immediately from phone CacheStorage if saved from an earlier visit
+  const clearRetryTimer = useCallback(() => {
+    if (retryTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearRetryTimer, [clearRetryTimer]);
+
+  // Hydrate cover image immediately from phone CacheStorage (v2)
   useEffect(() => {
+    setServerCoverFailed(false);
     if (!gift) {
       setCachedCoverUrl(null);
       return;
@@ -149,14 +173,22 @@ export function VideoFrameCover({
           observer.disconnect();
         }
       },
-      {rootMargin: '220px'},
+      {rootMargin: '260px'},
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, [lazy, gift?.id]);
 
+  const useServerCoverImg =
+    Boolean(gift) &&
+    !cachedCoverUrl &&
+    !serverCoverFailed &&
+    !playing &&
+    hasEntered &&
+    isCoverProxyLikelyAvailable();
+
   useEffect(() => {
-    if (!gift) {
+    if (!gift || useServerCoverImg) {
       setSlotGranted(false);
       return;
     }
@@ -176,11 +208,12 @@ export function VideoFrameCover({
     return acquireCoverSlot(gift.id, priority, () => {
       setSlotGranted(true);
     });
-  }, [gift?.id, hasEntered, playing, lazy, cachedCoverUrl]);
+  }, [gift?.id, hasEntered, playing, lazy, cachedCoverUrl, useServerCoverImg]);
 
-  // Only mount <video> when actively hovered/playing OR when cover image hasn't been cached yet
+  // Mount <video> ONLY when hovered/playing OR when neither local CacheStorage nor server WebP cover is available
   const shouldEnableVideo =
-    Boolean(gift) && (playing || (!cachedCoverUrl && hasEntered && slotGranted));
+    Boolean(gift) &&
+    (playing || (!cachedCoverUrl && !useServerCoverImg && hasEntered && slotGranted));
 
   const {activeSrc, failed, handleVideoError} = useResilientVideo({
     gift,
@@ -188,15 +221,16 @@ export function VideoFrameCover({
   });
 
   useEffect(() => {
+    clearRetryTimer();
     coverTimeRef.current =
       explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0;
-    retriedBlackFrameRef.current = false;
+    retryStageRef.current = 0;
     capturingRef.current = false;
-    if (!cachedCoverUrl) {
+    if (!cachedCoverUrl && !useServerCoverImg) {
       frameReadyRef.current = false;
       setFrameReady(false);
     }
-  }, [gift?.id, gift?.duration, explicitCoverTime, activeSrc, cachedCoverUrl]);
+  }, [gift?.id, gift?.duration, explicitCoverTime, activeSrc, cachedCoverUrl, useServerCoverImg, clearRetryTimer]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -227,15 +261,6 @@ export function VideoFrameCover({
     }
   }, [playing, activeSrc, failed, shouldEnableVideo, explicitCoverTime]);
 
-  const targetCoverSecond =
-    explicitCoverTime !== null
-      ? computeGiftCoverTime(gift?.duration, explicitCoverTime)
-      : 0.05;
-  const videoSrc =
-    activeSrc && !activeSrc.startsWith('blob:') && !activeSrc.includes('#')
-      ? `${activeSrc}#t=${targetCoverSecond}`
-      : activeSrc;
-
   const markReady = useCallback(() => {
     if (gift) {
       rememberLoadedCover(gift.id);
@@ -249,8 +274,10 @@ export function VideoFrameCover({
 
   const tryCaptureCoverImage = useCallback(
     (video: HTMLVideoElement) => {
-      if (!gift || cachedCoverUrl || capturingRef.current) return;
-      if (video.videoWidth <= 0 || video.videoHeight <= 0) return;
+      if (!gift || cachedCoverUrl || capturingRef.current || playingRef.current) return;
+      if (video.seeking || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return;
+      }
 
       try {
         const targetW = 240;
@@ -262,33 +289,60 @@ export function VideoFrameCover({
         if (!ctx) return;
 
         ctx.drawImage(video, 0, 0, targetW, targetH);
+        const check = inspectCanvasFrame(ctx, targetW, targetH);
 
-        // If first keyframe at t=0.05 is pure black fade-in, seek once to midpoint frame
-        if (
-          explicitCoverTime === null &&
-          !retriedBlackFrameRef.current &&
-          Number.isFinite(video.duration) &&
-          video.duration > 0.6 &&
-          isCanvasMostlyBlack(ctx, targetW, targetH)
-        ) {
-          retriedBlackFrameRef.current = true;
-          try {
-            video.currentTime = computeGiftCoverTime(video.duration);
-          } catch {
-            // Ignore seek failure
+        // Reject undecoded/black frames — NEVER mark ready or poison CacheStorage with a black frame
+        if (!check.hasPixels || !check.isBright) {
+          const stage = retryStageRef.current;
+          if (stage === 0) {
+            // Stage 0: Wait briefly for GPU video surface flush at current frame
+            retryStageRef.current = 1;
+            clearRetryTimer();
+            retryTimerRef.current = window.setTimeout(() => {
+              if (videoRef.current === video && !playingRef.current && !cachedCoverUrl) {
+                tryCaptureCoverImage(video);
+              }
+            }, 90);
+            return;
+          }
+          if (stage === 1 && Number.isFinite(video.duration) && video.duration > 0.6) {
+            // Stage 1: Seek to interior midpoint frame
+            retryStageRef.current = 2;
+            try {
+              video.currentTime = computeGiftCoverTime(video.duration);
+            } catch {
+              // Ignore seek failure
+            }
+            return;
+          }
+          if (stage === 2 && Number.isFinite(video.duration) && video.duration > 0.3) {
+            // Stage 2: Seek to early frame (0.2s)
+            retryStageRef.current = 3;
+            try {
+              video.currentTime = Math.min(0.2, video.duration * 0.2);
+            } catch {
+              // Ignore seek failure
+            }
+            return;
+          }
+
+          // After exhausting retries: show <video> only if pixels were actually painted, but NEVER cache a black blob
+          if (check.hasPixels) {
+            markReady();
           }
           return;
         }
 
+        // Verified bright frame! Show immediately and persist as lightweight WebP cover
+        markReady();
         capturingRef.current = true;
         canvas.toBlob(
           (blob) => {
             capturingRef.current = false;
-            if (!blob) return;
+            if (!blob || blob.size < 120) return;
             void saveCachedCoverBlob(gift.id, blob).then((url) => {
               if (url) {
                 setCachedCoverUrl(url);
-                markReady();
               }
             });
           },
@@ -299,12 +353,17 @@ export function VideoFrameCover({
         capturingRef.current = false;
       }
     },
-    [gift, cachedCoverUrl, explicitCoverTime, markReady],
+    [gift, cachedCoverUrl, clearRetryTimer, markReady],
   );
+
+  const serverCoverSrc = gift && useServerCoverImg ? getSameOriginCoverUrl(gift) : undefined;
+  const imgSrc = cachedCoverUrl || serverCoverSrc;
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden">
-      {!gift || (failed && !cachedCoverUrl) || (shouldEnableVideo && !activeSrc && !cachedCoverUrl) ? (
+      {!gift ||
+      (failed && !imgSrc) ||
+      (shouldEnableVideo && !activeSrc && !imgSrc) ? (
         fallback ?? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D]">
             <Film className="w-5 h-5 text-slate-500" />
@@ -319,29 +378,42 @@ export function VideoFrameCover({
             />
           )}
 
-          {cachedCoverUrl && (
+          {imgSrc && (
             <img
-              src={cachedCoverUrl}
+              src={imgSrc}
               alt=""
-              loading="lazy"
               decoding="async"
               draggable={false}
+              onLoad={(e) => {
+                if (e.currentTarget.naturalWidth > 0) {
+                  markReady();
+                } else if (!cachedCoverUrl && serverCoverSrc) {
+                  setServerCoverFailed(true);
+                }
+              }}
+              onError={() => {
+                if (!cachedCoverUrl && serverCoverSrc) {
+                  setServerCoverFailed(true);
+                }
+              }}
               onContextMenu={(e) => e.preventDefault()}
               onDragStart={(e) => e.preventDefault()}
-              className={`${className} bg-[#04070D] pointer-events-none select-none`}
+              className={`${className} bg-[#04070D] pointer-events-none select-none transition-opacity duration-150 ${
+                frameReady || cachedCoverUrl ? 'opacity-100' : 'opacity-0'
+              }`}
             />
           )}
 
-          {shouldEnableVideo && videoSrc && (
+          {shouldEnableVideo && activeSrc && (
             <video
               ref={videoRef}
-              key={`${gift.id}-${videoSrc}`}
-              src={videoSrc}
+              key={`${gift.id}-${activeSrc}`}
+              src={activeSrc}
               muted
               loop
               playsInline
-              preload={playing ? 'auto' : 'metadata'}
-              crossOrigin={isSameOriginSrc(videoSrc) ? 'anonymous' : undefined}
+              preload="auto"
+              crossOrigin={isSameOriginSrc(activeSrc) ? 'anonymous' : undefined}
               controlsList="nodownload noplaybackrate"
               disablePictureInPicture
               onContextMenu={(e) => e.preventDefault()}
@@ -361,40 +433,59 @@ export function VideoFrameCover({
                     } catch {
                       // Ignore seek timing issues
                     }
+                    return;
                   }
                 }
                 if (playingRef.current) {
                   void video.play().catch(() => {});
-                } else {
+                } else if (!video.seeking && video.readyState >= 2) {
                   video.pause();
-                  if (video.readyState >= 2) {
-                    markReady();
-                    tryCaptureCoverImage(video);
-                  }
+                  tryCaptureCoverImage(video);
                 }
               }}
               onLoadedData={(e) => {
                 const video = e.currentTarget;
-                if (!playingRef.current) {
+                if (playingRef.current) {
+                  markReady();
+                  return;
+                }
+                if (explicitCoverTime !== null && Math.abs(video.currentTime - coverTimeRef.current) > 0.15) {
+                  return;
+                }
+                video.pause();
+                tryCaptureCoverImage(video);
+              }}
+              onCanPlay={(e) => {
+                const video = e.currentTarget;
+                if (playingRef.current) {
+                  markReady();
+                  return;
+                }
+                if (!cachedCoverUrl && !frameReadyRef.current) {
                   video.pause();
                   tryCaptureCoverImage(video);
                 }
-                markReady();
+              }}
+              onPlaying={() => {
+                if (playingRef.current) {
+                  markReady();
+                }
               }}
               onSeeked={(e) => {
                 const video = e.currentTarget;
                 if (!playingRef.current) {
                   video.pause();
                   tryCaptureCoverImage(video);
+                } else {
+                  markReady();
                 }
-                markReady();
               }}
               onError={() => {
                 releaseCoverSlot(gift.id);
                 handleVideoError();
               }}
               className={`${
-                cachedCoverUrl ? 'absolute inset-0 ' : ''
+                imgSrc ? 'absolute inset-0 ' : ''
               }${className} bg-[#04070D] pointer-events-none select-none transition-opacity duration-150 ${
                 frameReady ? 'opacity-100' : 'opacity-0'
               }`}

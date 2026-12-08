@@ -10,4 +10,5 @@ coverage/
 .aistudio/
 bun.lock
 storage/tmp/
+storage/covers/
 *.zip

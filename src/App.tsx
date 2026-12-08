@@ -67,7 +67,12 @@ import {
   updateGift,
 } from './utils/api';
 import {probeBackendDownloadSupport} from './utils/download';
-import {getPreferredPlayUrl, probeStreamProxySupport} from './utils/phoneCache';
+import {
+  getPreferredPlayUrl,
+  prewarmInitialGiftsInBackground,
+  probeCoverProxySupport,
+  probeStreamProxySupport,
+} from './utils/phoneCache';
 import {preconnectUrlOrigin, setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
 
 const ITEMS_PER_PAGE = 24;
@@ -80,10 +85,8 @@ const IS_PUBLISHED_HOST =
 const IS_PUBLISHED_RUNTIME = !IS_VITE_DEV || IS_PUBLISHED_HOST;
 
 export default function App() {
-  const [library, setLibrary] = useState<LibraryData | null>(() =>
-    IS_PUBLISHED_RUNTIME ? getEmbeddedLibrarySync() : null,
-  );
-  const [loading, setLoading] = useState(!IS_PUBLISHED_RUNTIME);
+  const [library, setLibrary] = useState<LibraryData | null>(() => getEmbeddedLibrarySync());
+  const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Language & Direction
@@ -234,9 +237,13 @@ export default function App() {
       if (data.gifts.length > 0) {
         void probeBackendDownloadSupport(data.gifts[0].id);
         void probeStreamProxySupport(data.gifts[0].id);
+        void probeCoverProxySupport(data.gifts[0].id);
+        prewarmInitialGiftsInBackground(data.gifts);
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'تعذر تحميل المكتبة');
+      if (!library) {
+        setLoadError(err instanceof Error ? err.message : 'تعذر تحميل المكتبة');
+      }
     } finally {
       setLoading(false);
     }
@@ -246,27 +253,22 @@ export default function App() {
     let active = true;
 
     const hydrateAndSync = async () => {
-      if (IS_PUBLISHED_RUNTIME) {
-        try {
-          const cached = await getCachedOrEmbeddedLibrary();
-          if (active) {
-            setLibrary(cached);
-            if (cached.gifts.length > 0) {
-              void probeBackendDownloadSupport(cached.gifts[0].id);
-              void probeStreamProxySupport(cached.gifts[0].id);
-            }
-          }
-        } catch {
-          // Keep embedded sync library
+      try {
+        const cached = await getCachedOrEmbeddedLibrary();
+        if (active && cached.gifts.length > 0) {
+          setLibrary(cached);
+          void probeBackendDownloadSupport(cached.gifts[0].id);
+          void probeStreamProxySupport(cached.gifts[0].id);
+          void probeCoverProxySupport(cached.gifts[0].id);
+          prewarmInitialGiftsInBackground(cached.gifts);
         }
-        // Background refresh so any newly added gifts or folders sync and cache on the phone
-        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-          void refreshLibrary();
-        }
-        return;
+      } catch {
+        // Keep embedded sync library
       }
 
-      void refreshLibrary();
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void refreshLibrary();
+      }
     };
 
     void hydrateAndSync();

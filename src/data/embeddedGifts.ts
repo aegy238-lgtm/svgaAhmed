@@ -3,6 +3,7 @@ import type {MergedGiftEntry} from '../types/gift';
 import {GIFT_PART_TUPLES as PART_01_TUPLES} from './gift-parts/part-01/gifts';
 import {GIFT_PART_TUPLES as PART_02_TUPLES} from './gift-parts/part-02/gifts';
 import {GIFT_PART_TUPLES as PART_03_TUPLES} from './gift-parts/part-03/gifts';
+import {GIFT_PART_TUPLES as PART_04_TUPLES} from './gift-parts/part-04/gifts';
 
 export interface EmbeddedGiftEntry extends MergedGiftEntry {
   embeddedVideoUrl: string;
@@ -25,25 +26,33 @@ export const GIFT_PARTS_INFO: GiftShardMeta[] = [
     "partId": "part-01",
     "folderPath": "src/data/gift-parts/part-01",
     "publicJsonPath": "public/gifts-parts/part-01.json",
-    "count": 278,
+    "count": 230,
     "firstId": "GIFT_000001",
-    "lastId": "GIFT_000280"
+    "lastId": "GIFT_000232"
   },
   {
     "partId": "part-02",
     "folderPath": "src/data/gift-parts/part-02",
     "publicJsonPath": "public/gifts-parts/part-02.json",
-    "count": 278,
-    "firstId": "GIFT_000281",
-    "lastId": "GIFT_000558"
+    "count": 230,
+    "firstId": "GIFT_000233",
+    "lastId": "GIFT_000462"
   },
   {
     "partId": "part-03",
     "folderPath": "src/data/gift-parts/part-03",
     "publicJsonPath": "public/gifts-parts/part-03.json",
-    "count": 277,
-    "firstId": "GIFT_000559",
-    "lastId": "GIFT_000835"
+    "count": 230,
+    "firstId": "GIFT_000463",
+    "lastId": "GIFT_000692"
+  },
+  {
+    "partId": "part-04",
+    "folderPath": "src/data/gift-parts/part-04",
+    "publicJsonPath": "public/gifts-parts/part-04.json",
+    "count": 229,
+    "firstId": "GIFT_000693",
+    "lastId": "GIFT_000921"
   }
 ];
 
@@ -53,6 +62,7 @@ const RAW: CompactDirectTuple[] = [
   ...PART_01_TUPLES,
   ...PART_02_TUPLES,
   ...PART_03_TUPLES,
+  ...PART_04_TUPLES,
 ];
 
 export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = RAW.map(

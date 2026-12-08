@@ -306,6 +306,16 @@ export function FoldersMenuModal({
                       const target = folder.previewUrl || folder.url;
                       if (isVideoUrl(target)) warmVideoUrl(target);
                     }}
+                    onPointerDown={() => {
+                      preconnectUrlOrigin(folder.url);
+                      const target = folder.previewUrl || folder.url;
+                      if (isVideoUrl(target)) warmVideoUrl(target);
+                    }}
+                    onTouchStart={() => {
+                      preconnectUrlOrigin(folder.url);
+                      const target = folder.previewUrl || folder.url;
+                      if (isVideoUrl(target)) warmVideoUrl(target);
+                    }}
                     className="p-3 rounded-xl bg-[#0D1424] border border-white/[0.08] hover:border-[#2DD4BF]/35 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">
