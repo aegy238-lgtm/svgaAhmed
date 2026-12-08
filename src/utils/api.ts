@@ -26,44 +26,52 @@ function resolveStaticUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: stri
   return `${cdnBaseUrl}${cleanRel}`;
 }
 
+function embeddedEntryToGift(
+  entry: (typeof EMBEDDED_GIFTS)[number],
+  cdnBaseUrl: string,
+  fallbackNow: string,
+): Gift {
+  const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+  const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
+  const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
+  const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
+  const stamp = entry.mergedAt || fallbackNow;
+
+  return {
+    id: entry.id,
+    name: entry.name,
+    categoryId: entry.categoryId || 'animated-gifts',
+    format: 'mp4' as const,
+    size: entry.size || 0,
+    originalSize: entry.originalSize || entry.size || 0,
+    optimized: Boolean(entry.optimized),
+    savedPercent: entry.savedPercent || 0,
+    duration: entry.duration || 0,
+    coverTime: entry.coverTime,
+    width: entry.width,
+    height: entry.height,
+    featured: Boolean(entry.featured),
+    sourceType: isExternal ? ('external' as const) : ('local' as const),
+    externalVideoUrl: isExternal ? rawVideo : null,
+    videoFileName: `${entry.id}.mp4`,
+    thumbnailFileName: null,
+    videoUrl,
+    fallbackVideoUrl,
+    thumbnailUrl: null,
+    createdAt: stamp,
+    updatedAt: stamp,
+    merged: true,
+    mergedAt: stamp,
+    mergedFilePath: rawVideo,
+    videoAvailable: true,
+  };
+}
+
 function buildBakedFallbackLibrary(): LibraryData {
   const cdnBaseUrl = getStaticCdnBaseUrl();
+  const now = new Date().toISOString();
   const gifts: Gift[] = EMBEDDED_GIFTS
-    .map((entry) => {
-      const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
-      const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
-      const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
-      const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
-
-      return {
-        id: entry.id,
-        name: entry.name,
-        categoryId: entry.categoryId || 'animated-gifts',
-        format: 'mp4' as const,
-        size: entry.size || 0,
-        originalSize: entry.originalSize || entry.size || 0,
-        optimized: Boolean(entry.optimized),
-        savedPercent: entry.savedPercent || 0,
-        duration: entry.duration || 0,
-        coverTime: entry.coverTime,
-        width: entry.width,
-        height: entry.height,
-        featured: Boolean(entry.featured),
-        sourceType: isExternal ? ('external' as const) : ('local' as const),
-        externalVideoUrl: isExternal ? rawVideo : null,
-        videoFileName: `${entry.id}.mp4`,
-        thumbnailFileName: null,
-        videoUrl,
-        fallbackVideoUrl,
-        thumbnailUrl: null,
-        createdAt: entry.mergedAt || new Date().toISOString(),
-        updatedAt: entry.mergedAt || new Date().toISOString(),
-        merged: true,
-        mergedAt: entry.mergedAt || new Date().toISOString(),
-        mergedFilePath: rawVideo,
-        videoAvailable: true,
-      };
-    })
+    .map((entry) => embeddedEntryToGift(entry, cdnBaseUrl, now))
     .reverse();
 
   const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
@@ -151,6 +159,30 @@ export async function fetchLibrary(): Promise<LibraryData> {
           thumbnailUrl: null,
         };
       });
+
+      if (!data.isDevMode) {
+        const existingIds = new Set(data.gifts.map((g) => g.id));
+        const missingEmbedded = EMBEDDED_GIFTS.filter((item) => !existingIds.has(item.id));
+        if (missingEmbedded.length > 0) {
+          const cdnBaseUrl = data.cdnBaseUrl || getStaticCdnBaseUrl();
+          const now = new Date().toISOString();
+          const hydrated = missingEmbedded
+            .reverse()
+            .map((item) => embeddedEntryToGift(item, cdnBaseUrl, now));
+          data.gifts = [...hydrated, ...data.gifts];
+          data.stats = {
+            ...data.stats,
+            totalGifts: data.gifts.length,
+            mergedGifts: data.gifts.filter((g) => g.merged).length,
+            totalSizeBytes: data.gifts.reduce((acc, g) => acc + (g.size || 0), 0),
+            totalOriginalSizeBytes: data.gifts.reduce(
+              (acc, g) => acc + (g.originalSize || g.size || 0),
+              0,
+            ),
+            optimizedGifts: data.gifts.filter((g) => g.optimized).length,
+          };
+        }
+      }
     }
 
     if (!Array.isArray(data.folders)) {
