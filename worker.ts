@@ -120,7 +120,13 @@ function withStaticHeaders(response: Response, pathname: string): Response {
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (pathname.startsWith('/gifts/')) {
     headers.set('Cache-Control', 'public, max-age=604800');
-  } else if (pathname === '/' || pathname.endsWith('.html')) {
+  } else if (
+    pathname === '/' ||
+    pathname.endsWith('.html') ||
+    pathname === '/sw.js' ||
+    pathname === '/manifest.webmanifest' ||
+    /^\/workbox-[^/]+\.js$/.test(pathname)
+  ) {
     headers.set('Cache-Control', 'no-cache');
   }
 

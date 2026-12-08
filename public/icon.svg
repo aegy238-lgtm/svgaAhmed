@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1322" />
+      <stop offset="100%" stop-color="#05080F" />
+    </linearGradient>
+    <linearGradient id="tealGrad" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5EEAD4" />
+      <stop offset="50%" stop-color="#2DD4BF" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="64" y="64" width="384" height="384" rx="88" fill="url(#tealGrad)" />
+  <path
+    d="M156 326L134 196L208 248L256 168L304 248L378 196L356 326H156Z"
+    stroke="#04120F"
+    stroke-width="26"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+    fill="none"
+  />
+  <path
+    d="M156 356H356"
+    stroke="#04120F"
+    stroke-width="26"
+    stroke-linecap="round"
+  />
+</svg>

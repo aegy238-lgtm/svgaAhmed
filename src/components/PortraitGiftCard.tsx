@@ -40,7 +40,7 @@ export function PortraitGiftCard({
         handleWarmVideo();
       }}
       onMouseLeave={() => setHovered(false)}
-      className={`group flex flex-col rounded-lg sm:rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
+      className={`gift-card-perf group flex flex-col rounded-lg sm:rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
           : 'border-white/[0.08] hover:border-[#2DD4BF]/40'

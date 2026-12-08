@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {RESOLVED_EMBEDDED_GIFTS} from '../utils/api';
 import type {Gift} from '../types/gift';
+import {RESOLVED_EMBEDDED_GIFTS} from '../utils/api';
+import {getCachedVideoBlob} from '../utils/phoneCache';
 
 const embeddedVideoById = new Map(
   RESOLVED_EMBEDDED_GIFTS.map((item) => [item.id, item.embeddedVideoUrl]),
@@ -22,11 +23,7 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     ].filter((u): u is string => Boolean(u && u.trim()));
 
     return Array.from(new Set(list));
-  }, [
-    gift?.id,
-    gift?.videoUrl,
-    gift?.fallbackVideoUrl,
-  ]);
+  }, [gift?.id, gift?.videoUrl, gift?.fallbackVideoUrl]);
 
   const candidatesKey = candidates.join('|');
   const [attemptIndex, setAttemptIndex] = useState(0);
@@ -52,6 +49,25 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     triedBlobFetchRef.current = false;
   }, [gift?.id, candidatesKey, revokeCurrentBlob]);
 
+  // If this gift video is already saved in the phone's CacheStorage, serve it immediately from cache
+  useEffect(() => {
+    if (!enabled || !gift || candidates.length === 0) return;
+    let cancelled = false;
+
+    void getCachedVideoBlob(candidates).then((cachedBlob) => {
+      if (cancelled || !cachedBlob) return;
+      const objectUrl = URL.createObjectURL(cachedBlob);
+      revokeCurrentBlob();
+      blobUrlRef.current = objectUrl;
+      setBlobUrl(objectUrl);
+      setFailed(false);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, gift?.id, candidatesKey, candidates, revokeCurrentBlob]);
+
   useEffect(() => {
     return () => {
       revokeCurrentBlob();
@@ -66,6 +82,17 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     }
     triedBlobFetchRef.current = true;
     setIsRecovering(true);
+
+    const cachedBlob = await getCachedVideoBlob(candidates);
+    if (cachedBlob) {
+      const objectUrl = URL.createObjectURL(cachedBlob);
+      revokeCurrentBlob();
+      blobUrlRef.current = objectUrl;
+      setBlobUrl(objectUrl);
+      setIsRecovering(false);
+      setFailed(false);
+      return;
+    }
 
     for (const url of candidates) {
       try {
@@ -114,7 +141,7 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
   return {
     activeSrc,
     isRecovering,
-    failed: Boolean(gift && (gift.videoAvailable === false && candidates.length === 0)) || failed,
+    failed: Boolean(gift && gift.videoAvailable === false && candidates.length === 0) || failed,
     handleVideoError,
   };
 }

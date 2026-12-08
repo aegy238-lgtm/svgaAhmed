@@ -1,7 +1,13 @@
-const MAX_CONCURRENT_COVERS = 8;
-const SLOT_SAFETY_TIMEOUT_MS = 2200;
-const URGENT_LOCK_MAX_MS = 1400;
-const MAX_WARM_POOL = 8;
+const SLOT_SAFETY_TIMEOUT_MS = 2000;
+const URGENT_LOCK_MAX_MS = 1200;
+const MAX_WARM_POOL = 6;
+
+function getMaxConcurrentCovers(): number {
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    return 4;
+  }
+  return 6;
+}
 
 interface QueuedCoverTask {
   id: string;
@@ -33,6 +39,7 @@ export function preconnectUrlOrigin(rawUrl?: string | null): void {
     const preLink = document.createElement('link');
     preLink.rel = 'preconnect';
     preLink.href = origin;
+    preLink.crossOrigin = 'anonymous';
     document.head.appendChild(preLink);
   } catch {
     // Ignore invalid URLs
@@ -41,8 +48,9 @@ export function preconnectUrlOrigin(rawUrl?: string | null): void {
 
 function flushCoverQueue(): void {
   if (urgentPlaybackLocked) return;
+  const maxSlots = getMaxConcurrentCovers();
 
-  while (activeCoverSlots.size < MAX_CONCURRENT_COVERS && pendingQueue.length > 0) {
+  while (activeCoverSlots.size < maxSlots && pendingQueue.length > 0) {
     pendingQueue.sort((a, b) => a.priority - b.priority);
     const next = pendingQueue.shift();
     if (!next) break;
@@ -124,7 +132,7 @@ export function acquireCoverSlot(
     return () => releaseCoverSlot(giftId);
   }
 
-  if (!urgentPlaybackLocked && activeCoverSlots.size < MAX_CONCURRENT_COVERS) {
+  if (!urgentPlaybackLocked && activeCoverSlots.size < getMaxConcurrentCovers()) {
     const timer =
       typeof window !== 'undefined'
         ? window.setTimeout(() => {
@@ -172,10 +180,15 @@ function ensureWarmContainer(): HTMLDivElement | null {
 
 /**
  * Pre-buffers the start (t=0) of an MP4 video using an LRU pool
- * of native <video preload="auto"> elements (works seamlessly even without CORS).
+ * of native <video> elements (works seamlessly even without CORS).
  */
 export function warmVideoUrl(rawUrl?: string | null): void {
   if (typeof document === 'undefined' || !rawUrl) return;
+  if (typeof navigator !== 'undefined') {
+    if (navigator.onLine === false) return;
+    const conn = (navigator as Navigator & {connection?: {saveData?: boolean}}).connection;
+    if (conn?.saveData) return;
+  }
   const cleanUrl = rawUrl.split('#')[0].trim();
   if (!cleanUrl || cleanUrl.startsWith('blob:')) return;
 
@@ -195,7 +208,7 @@ export function warmVideoUrl(rawUrl?: string | null): void {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.style.width = '1px';
     video.style.height = '1px';
     container.appendChild(video);

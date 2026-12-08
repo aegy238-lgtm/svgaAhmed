@@ -1,4 +1,5 @@
 import type {Gift} from '../types/gift';
+import {cacheDownloadedVideoResponse, getCachedVideoBlob} from './phoneCache';
 
 let proxyCheckPromise: Promise<boolean> | null = null;
 let cachedProxyAvailable: boolean | null = null;
@@ -99,11 +100,12 @@ function triggerHiddenIframeDownload(href: string): void {
 
 async function fetchAndSaveSameOriginBlob(
   url: string,
+  giftId: string,
   fileName: string,
   signal?: AbortSignal,
 ): Promise<boolean> {
   try {
-    const res = await fetch(url, {signal, cache: 'no-store'});
+    const res = await fetch(url, {signal});
     if (!res.ok) return false;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/html') || ct.includes('application/json')) return false;
@@ -111,6 +113,7 @@ async function fetchAndSaveSameOriginBlob(
     if (blob.size < 1024) return false;
     const mp4Blob =
       blob.type && blob.type.includes('video/') ? blob : new Blob([blob], {type: 'video/mp4'});
+    void cacheDownloadedVideoResponse(url, giftId, mp4Blob);
     const objectUrl = URL.createObjectURL(mp4Blob);
     triggerSynchronousAnchorDownload(objectUrl, fileName);
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
@@ -125,9 +128,9 @@ async function fetchAndSaveSameOriginBlob(
 
 /**
  * Triggers immediate MP4 download on both mobile and desktop browsers.
- * - Keeps single downloads synchronous when backend proxy is active or URL is same-origin
- *   so iOS Safari and Android Chrome never drop user-gesture activation.
- * - Falls back gracefully to same-origin blob fetch or direct source link when on static hosting.
+ * - Serves straight from phone CacheStorage if already cached (works offline!).
+ * - Uses same-origin backend proxy or cached blob when online.
+ * - Falls back cleanly to direct external URL in a new tab when needed.
  */
 export async function downloadGiftMp4(
   gift: Gift,
@@ -135,14 +138,24 @@ export async function downloadGiftMp4(
 ): Promise<void> {
   const fileName = `${gift.id}.mp4`;
   const backendUrl = getGiftBackendDownloadUrl(gift.id);
+  const candidateUrls = [gift.videoUrl, gift.fallbackVideoUrl, backendUrl].filter(
+    (u): u is string => Boolean(u && u.trim()),
+  );
+
+  // Instant offline/cached download if already cached on the phone
+  const cachedBlob = await getCachedVideoBlob(candidateUrls);
+  if (cachedBlob) {
+    const objectUrl = URL.createObjectURL(cachedBlob);
+    triggerSynchronousAnchorDownload(objectUrl, fileName);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    return;
+  }
+
   const localRelativeUrl =
     gift.videoUrl && !/^https?:\/\//i.test(gift.videoUrl) ? gift.videoUrl : null;
 
-  // If proxy wasn't probed yet, check quickly unless caller already knows or this is first tap
   let proxyAvailable = cachedProxyAvailable;
   if (proxyAvailable === null) {
-    // Trigger synchronously right away if this is not a secondary batch item?
-    // Wait: we probe fast first only if not yet probed. Callers prefetch probeBackendDownloadSupport() on mount!
     proxyAvailable = await probeBackendDownloadSupport(gift.id);
   }
 
@@ -155,15 +168,18 @@ export async function downloadGiftMp4(
     return;
   }
 
-  // Static build fallback: same-origin local MP4 if present
   if (localRelativeUrl) {
-    const ok = await fetchAndSaveSameOriginBlob(localRelativeUrl, fileName, options?.signal);
+    const ok = await fetchAndSaveSameOriginBlob(
+      localRelativeUrl,
+      gift.id,
+      fileName,
+      options?.signal,
+    );
     if (ok) return;
     triggerSynchronousAnchorDownload(localRelativeUrl, fileName);
     return;
   }
 
-  // External URL fallback when no backend proxy exists
   const directExternal = gift.externalVideoUrl || gift.videoUrl;
   if (directExternal) {
     triggerSynchronousAnchorDownload(directExternal, fileName, true);

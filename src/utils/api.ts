@@ -10,20 +10,13 @@ import type {
   MergedGiftEntry,
   ResourceFolderLink,
 } from '../types/gift';
+import {readCachedLibrarySnapshot, saveCachedLibrarySnapshot} from './phoneCache';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
 export const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = Array.isArray(EMBEDDED_GIFTS)
   ? EMBEDDED_GIFTS
   : [];
-
-const IS_VITE_DEV =
-  typeof import.meta.env !== 'undefined' ? Boolean(import.meta.env.DEV) : false;
-
-const IS_PUBLISHED_RUNTIME =
-  !IS_VITE_DEV ||
-  (typeof window !== 'undefined' &&
-    window.location.hostname.toLowerCase().startsWith('ais-pre-'));
 
 function getStaticCdnBaseUrl(): string {
   const raw = (mediaConfig as Partial<MediaConfig>)?.cdnBaseUrl;
@@ -111,6 +104,44 @@ export function getEmbeddedLibrarySync(): LibraryData {
   return buildBakedFallbackLibrary();
 }
 
+export async function getCachedOrEmbeddedLibrary(): Promise<LibraryData> {
+  const embedded = buildBakedFallbackLibrary();
+  const cached = await readCachedLibrarySnapshot();
+  if (!cached || !Array.isArray(cached.gifts) || cached.gifts.length === 0) {
+    return embedded;
+  }
+
+  // Merge any newer embedded entries into cached snapshot so nothing is ever lost
+  const byId = new Map<string, Gift>();
+  for (const g of cached.gifts) {
+    byId.set(g.id, g);
+  }
+  for (const g of embedded.gifts) {
+    if (!byId.has(g.id)) {
+      byId.set(g.id, g);
+    }
+  }
+  const mergedGifts = Array.from(byId.values());
+  const categories =
+    cached.categories && cached.categories.length > 0 ? cached.categories : embedded.categories;
+  const folders =
+    Array.isArray(cached.folders) && cached.folders.length > 0 ? cached.folders : embedded.folders;
+
+  return {
+    ...cached,
+    isDevMode: false,
+    categories,
+    gifts: mergedGifts,
+    folders,
+    stats: {
+      ...cached.stats,
+      totalGifts: mergedGifts.length,
+      mergedGifts: mergedGifts.filter((g) => g.merged).length,
+      categoriesCount: categories.length,
+    },
+  };
+}
+
 async function parseJsonResponse<T>(res: Response): Promise<T> {
   const contentType = res.headers.get('content-type') || '';
   const isJson = contentType.includes('application/json');
@@ -142,7 +173,7 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
 
 async function fetchPublicManifestEntries(): Promise<MergedGiftEntry[]> {
   try {
-    const indexRes = await fetch('/gifts-parts/index.json', {cache: 'no-store'});
+    const indexRes = await fetch('/gifts-parts/index.json');
     if (indexRes.ok && (indexRes.headers.get('content-type') || '').includes('json')) {
       const indexJson = (await indexRes.json()) as {
         folders?: Array<{partId?: string}>;
@@ -152,9 +183,7 @@ async function fetchPublicManifestEntries(): Promise<MergedGiftEntry[]> {
         const partArrays = await Promise.all(
           folders.map(async (folder) => {
             if (!folder?.partId) return [] as MergedGiftEntry[];
-            const partRes = await fetch(`/gifts-parts/${folder.partId}.json`, {
-              cache: 'no-store',
-            });
+            const partRes = await fetch(`/gifts-parts/${folder.partId}.json`);
             if (!partRes.ok) return [] as MergedGiftEntry[];
             const parsed = await partRes.json();
             return Array.isArray(parsed) ? (parsed as MergedGiftEntry[]) : [];
@@ -169,7 +198,7 @@ async function fetchPublicManifestEntries(): Promise<MergedGiftEntry[]> {
   }
 
   try {
-    const manifestRes = await fetch('/gifts-manifest.json', {cache: 'no-store'});
+    const manifestRes = await fetch('/gifts-manifest.json');
     if (manifestRes.ok && (manifestRes.headers.get('content-type') || '').includes('json')) {
       const parsed = await manifestRes.json();
       if (Array.isArray(parsed)) {
@@ -229,12 +258,24 @@ function buildLibraryFromEntries(
 }
 
 export async function fetchLibrary(): Promise<LibraryData> {
-  if (IS_PUBLISHED_RUNTIME) {
-    return getEmbeddedLibrarySync();
-  }
-
   try {
-    const res = await fetch('/api/library', {cache: 'no-store'});
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId =
+      controller && typeof window !== 'undefined'
+        ? window.setTimeout(() => controller.abort(), 6500)
+        : null;
+
+    let res: Response;
+    try {
+      res = await fetch('/api/library', {
+        signal: controller?.signal,
+      });
+    } finally {
+      if (timeoutId !== null && typeof window !== 'undefined') {
+        window.clearTimeout(timeoutId);
+      }
+    }
+
     const data = await parseJsonResponse<LibraryData>(res);
     const incomingGifts = Array.isArray(data.gifts) ? data.gifts : [];
     const incomingCategories = Array.isArray(data.categories) ? data.categories : [];
@@ -245,20 +286,24 @@ export async function fetchLibrary(): Promise<LibraryData> {
 
     if (!data.isDevMode && data.gifts.length === 0) {
       if (RESOLVED_EMBEDDED_GIFTS.length > 0) {
-        return {
+        const result = {
           ...buildBakedFallbackLibrary(),
           categories: data.categories,
           folders: Array.isArray(data.folders) ? data.folders : (bakedFolders as ResourceFolderLink[]),
         };
+        void saveCachedLibrarySnapshot(result);
+        return result;
       }
       const publicEntries = await fetchPublicManifestEntries();
       if (publicEntries.length > 0) {
-        return buildLibraryFromEntries(
+        const result = buildLibraryFromEntries(
           publicEntries,
           data.categories,
           data.folders,
           data.cdnBaseUrl || getStaticCdnBaseUrl(),
         );
+        void saveCachedLibrarySnapshot(result);
+        return result;
       }
     }
 
@@ -322,16 +367,16 @@ export async function fetchLibrary(): Promise<LibraryData> {
       data.folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
     }
 
+    void saveCachedLibrarySnapshot(data);
     return data;
   } catch {
-    if (RESOLVED_EMBEDDED_GIFTS.length > 0) {
-      return buildBakedFallbackLibrary();
-    }
     const publicEntries = await fetchPublicManifestEntries();
     if (publicEntries.length > 0) {
-      return buildLibraryFromEntries(publicEntries);
+      const result = buildLibraryFromEntries(publicEntries);
+      void saveCachedLibrarySnapshot(result);
+      return result;
     }
-    return buildBakedFallbackLibrary();
+    return getCachedOrEmbeddedLibrary();
   }
 }
 

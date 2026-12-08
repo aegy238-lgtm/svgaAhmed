@@ -12,16 +12,24 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
-import {FoldersMenuModal} from './components/FoldersMenuModal';
-import {GiftBoxDrawer} from './components/GiftBoxDrawer';
 import {HeroSection} from './components/HeroSection';
-import {IdSearchDownloadModal} from './components/IdSearchDownloadModal';
+import {OfflineIndicator} from './components/OfflineIndicator';
 import {PhoneLightboxModal} from './components/PhoneLightboxModal';
 import {PortraitGiftCard} from './components/PortraitGiftCard';
+import {PWAInstallButton} from './components/PWAInstallButton';
 import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
 
+const FoldersMenuModal = lazy(() =>
+  import('./components/FoldersMenuModal').then((m) => ({default: m.FoldersMenuModal})),
+);
+const GiftBoxDrawer = lazy(() =>
+  import('./components/GiftBoxDrawer').then((m) => ({default: m.GiftBoxDrawer})),
+);
+const IdSearchDownloadModal = lazy(() =>
+  import('./components/IdSearchDownloadModal').then((m) => ({default: m.IdSearchDownloadModal})),
+);
 const DevDashboard = lazy(() =>
   import('./components/DevDashboard').then((m) => ({default: m.DevDashboard})),
 );
@@ -48,6 +56,7 @@ import {
   deleteFolderLink,
   deleteGift,
   fetchLibrary,
+  getCachedOrEmbeddedLibrary,
   getEmbeddedLibrarySync,
   importBackupJson,
   mergeAllGiftsToCode,
@@ -159,7 +168,10 @@ export default function App() {
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('a'))
+      ) {
         return;
       }
       e.preventDefault();
@@ -229,14 +241,42 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (IS_PUBLISHED_RUNTIME) {
-      const embedded = getEmbeddedLibrarySync();
-      if (embedded.gifts.length > 0) {
-        void probeBackendDownloadSupport(embedded.gifts[0].id);
+    let active = true;
+
+    const hydrateAndSync = async () => {
+      if (IS_PUBLISHED_RUNTIME) {
+        try {
+          const cached = await getCachedOrEmbeddedLibrary();
+          if (active) {
+            setLibrary(cached);
+            if (cached.gifts.length > 0) {
+              void probeBackendDownloadSupport(cached.gifts[0].id);
+            }
+          }
+        } catch {
+          // Keep embedded sync library
+        }
+        // Background refresh so any newly added gifts or folders sync and cache on the phone
+        if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+          void refreshLibrary();
+        }
+        return;
       }
-      return;
-    }
-    refreshLibrary();
+
+      void refreshLibrary();
+    };
+
+    void hydrateAndSync();
+
+    const handleOnline = () => {
+      void refreshLibrary();
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      active = false;
+      window.removeEventListener('online', handleOnline);
+    };
   }, [refreshLibrary]);
 
   useEffect(() => {
@@ -674,6 +714,8 @@ export default function App() {
                 </span>
               </span>
             </button>
+
+            <PWAInstallButton lang={lang} />
 
             <button
               type="button"
@@ -1145,16 +1187,20 @@ export default function App() {
       )}
 
       {/* ID Search & Bulk Mobile Video Downloader Modal */}
-      <IdSearchDownloadModal
-        isOpen={idSearchOpen}
-        lang={lang}
-        gifts={gifts}
-        boxGifts={selectedBoxGifts}
-        categoryMap={categoryMap}
-        onClose={() => setIdSearchOpen(false)}
-        onOpenPreview={(g, matchedList) => openLightboxForGift(g, matchedList)}
-        onNotify={notify}
-      />
+      {idSearchOpen && (
+        <Suspense fallback={null}>
+          <IdSearchDownloadModal
+            isOpen={idSearchOpen}
+            lang={lang}
+            gifts={gifts}
+            boxGifts={selectedBoxGifts}
+            categoryMap={categoryMap}
+            onClose={() => setIdSearchOpen(false)}
+            onOpenPreview={(g, matchedList) => openLightboxForGift(g, matchedList)}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
       {/* Full-Screen Phone Preview Lightbox (00:18–00:25) */}
       <PhoneLightboxModal
@@ -1174,22 +1220,26 @@ export default function App() {
       />
 
       {/* Slide-Over Gift Box Drawer (صندوق الهدايا 00:08–00:11) */}
-      <GiftBoxDrawer
-        isOpen={giftBoxOpen}
-        lang={lang}
-        selectedGifts={selectedBoxGifts}
-        canShowDashboard={canShowDashboard}
-        isMergingSelected={isMergingAll}
-        onClose={() => setGiftBoxOpen(false)}
-        onRemoveGift={(id) => setBoxIds((prev) => prev.filter((item) => item !== id))}
-        onClearAll={() => setBoxIds([])}
-        onOpenPreview={(g) => {
-          setGiftBoxOpen(false);
-          openLightboxForGift(g, selectedBoxGifts);
-        }}
-        onMergeSelected={(ids) => handleMergeAll(ids)}
-        onNotify={notify}
-      />
+      {giftBoxOpen && (
+        <Suspense fallback={null}>
+          <GiftBoxDrawer
+            isOpen={giftBoxOpen}
+            lang={lang}
+            selectedGifts={selectedBoxGifts}
+            canShowDashboard={canShowDashboard}
+            isMergingSelected={isMergingAll}
+            onClose={() => setGiftBoxOpen(false)}
+            onRemoveGift={(id) => setBoxIds((prev) => prev.filter((item) => item !== id))}
+            onClearAll={() => setBoxIds([])}
+            onOpenPreview={(g) => {
+              setGiftBoxOpen(false);
+              openLightboxForGift(g, selectedBoxGifts);
+            }}
+            onMergeSelected={(ids) => handleMergeAll(ids)}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
       {/* DEV-ONLY MODALS — code-split & never mounted in published builds */}
       {canShowDashboard && (uploadOpen || deleteTarget) && (
@@ -1222,22 +1272,26 @@ export default function App() {
       )}
 
       {/* Visitor Folders & Download Menu Modal */}
-      <FoldersMenuModal
-        isOpen={foldersModalOpen}
-        lang={lang}
-        folders={folders}
-        canShowDashboard={canShowDashboard}
-        onClose={() => setFoldersModalOpen(false)}
-        onOpenDashboardFolders={
-          canShowDashboard
-            ? () => {
-                setDashboardTab('folders');
-                setActiveView('dashboard');
-              }
-            : undefined
-        }
-        onNotify={notify}
-      />
+      {foldersModalOpen && (
+        <Suspense fallback={null}>
+          <FoldersMenuModal
+            isOpen={foldersModalOpen}
+            lang={lang}
+            folders={folders}
+            canShowDashboard={canShowDashboard}
+            onClose={() => setFoldersModalOpen(false)}
+            onOpenDashboardFolders={
+              canShowDashboard
+                ? () => {
+                    setDashboardTab('folders');
+                    setActiveView('dashboard');
+                  }
+                : undefined
+            }
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
 
       {/* Bottom-Left Floating Stack: Folders Button DIRECTLY ABOVE WhatsApp Button */}
       <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2 sm:gap-3">
@@ -1302,6 +1356,7 @@ export default function App() {
         </button>
       )}
 
+      <OfflineIndicator lang={lang} />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

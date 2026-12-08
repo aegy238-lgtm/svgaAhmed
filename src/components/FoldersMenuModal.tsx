@@ -45,6 +45,16 @@ function isDirectDownloadFile(url: string): boolean {
   return /\.(zip|rar|7z|tar|gz|mp4|svga|apk|pdf|json)(\?|$)/i.test(url);
 }
 
+function isSameOriginUrl(url: string): boolean {
+  if (!/^https?:\/\//i.test(url)) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(url).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 export function FoldersMenuModal({
   isOpen,
   lang,
@@ -227,7 +237,7 @@ export function FoldersMenuModal({
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <a
                   href={previewFolder.url}
-                  {...(isDirectDownloadFile(previewFolder.url)
+                  {...(isSameOriginUrl(previewFolder.url) && isDirectDownloadFile(previewFolder.url)
                     ? {
                         download:
                           previewFolder.url.split('/').pop()?.split('?')[0] || previewFolder.title,
@@ -237,7 +247,7 @@ export function FoldersMenuModal({
                 >
                   <Download className="w-4 h-4" />
                   <span>{isAr ? 'تنزيل الفولدر' : 'Download Folder'}</span>
-                  {!isDirectDownloadFile(previewFolder.url) && (
+                  {(!isSameOriginUrl(previewFolder.url) || !isDirectDownloadFile(previewFolder.url)) && (
                     <ExternalLink className="w-3.5 h-3.5 opacity-75" />
                   )}
                 </a>
@@ -339,7 +349,7 @@ export function FoldersMenuModal({
 
                       <a
                         href={folder.url}
-                        {...(isDirectDownloadFile(folder.url)
+                        {...(isSameOriginUrl(folder.url) && isDirectDownloadFile(folder.url)
                           ? {download: folder.url.split('/').pop()?.split('?')[0] || folder.title}
                           : {target: '_blank', rel: 'noopener noreferrer'})}
                         className="flex-1 sm:flex-none h-9 px-3.5 rounded-lg accent-gradient-bg text-[#04120F] text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all"

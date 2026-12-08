@@ -46,6 +46,7 @@ export function VideoFrameCover({
     () => !lazy || (gift ? hasLoadedCover(gift.id) : false),
   );
   const [frameReady, setFrameReady] = useState(false);
+  const [forceAutoPreload, setForceAutoPreload] = useState(false);
 
   playingRef.current = playing;
 
@@ -66,7 +67,7 @@ export function VideoFrameCover({
           observer.disconnect();
         }
       },
-      {rootMargin: '220px'},
+      {rootMargin: '180px'},
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -103,7 +104,20 @@ export function VideoFrameCover({
       explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0;
     frameReadyRef.current = false;
     setFrameReady(false);
+    setForceAutoPreload(false);
   }, [gift?.id, gift?.duration, explicitCoverTime, activeSrc]);
+
+  // Fallback escalation: if metadata loaded without decoding a frame on mobile WebKit,
+  // bump preload to auto briefly so the cover frame is guaranteed to render.
+  useEffect(() => {
+    if (!shouldEnableVideo || !activeSrc || frameReady || failed) return;
+    const timer = window.setTimeout(() => {
+      if (!frameReadyRef.current && videoRef.current && videoRef.current.readyState < 2) {
+        setForceAutoPreload(true);
+      }
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [shouldEnableVideo, activeSrc, frameReady, failed]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -134,14 +148,15 @@ export function VideoFrameCover({
     }
   }, [playing, activeSrc, failed, shouldEnableVideo, explicitCoverTime]);
 
-  // Fast-start: load clean URL from byte 0 (single HTTP request + shares exact cache key with PhoneLightboxModal)
-  // Only append #t= fragment when user explicitly pinned a custom coverTime.
+  // Append lightweight #t= fragment so mobile browsers decode only the cover keyframe
+  // while using preload="metadata" instead of downloading the entire MP4 upfront.
+  const targetCoverSecond =
+    explicitCoverTime !== null
+      ? computeGiftCoverTime(gift?.duration, explicitCoverTime)
+      : 0.05;
   const videoSrc =
-    explicitCoverTime !== null &&
-    activeSrc &&
-    !activeSrc.startsWith('blob:') &&
-    !activeSrc.includes('#')
-      ? `${activeSrc}#t=${computeGiftCoverTime(gift?.duration, explicitCoverTime)}`
+    activeSrc && !activeSrc.startsWith('blob:') && !activeSrc.includes('#')
+      ? `${activeSrc}#t=${targetCoverSecond}`
       : activeSrc;
 
   const markReady = () => {
@@ -180,7 +195,7 @@ export function VideoFrameCover({
               muted
               loop
               playsInline
-              preload="auto"
+              preload={playing || forceAutoPreload ? 'auto' : 'metadata'}
               controlsList="nodownload noplaybackrate"
               disablePictureInPicture
               onContextMenu={(e) => e.preventDefault()}

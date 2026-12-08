@@ -24,6 +24,7 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
+import {cacheGiftVideoInBackground} from '../utils/phoneCache';
 import {setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
@@ -322,6 +323,7 @@ export function PhoneLightboxModal({
                       setIsVideoReady(true);
                       setIsPlaying(true);
                       setUrgentPlaybackLock(false);
+                      void cacheGiftVideoInBackground(gift);
                     }}
                     onPlay={() => setIsPlaying(true)}
                     onPause={() => setIsPlaying(false)}

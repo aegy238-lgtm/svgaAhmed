@@ -2801,11 +2801,27 @@ async function startServer() {
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
     app.use('/assets', express.static(path.resolve(distDir, 'assets'), {maxAge: '365d', immutable: true}));
-    app.use(express.static(distDir, {maxAge: '1h'}));
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          const base = path.basename(filePath);
+          if (
+            base === 'index.html' ||
+            base === 'sw.js' ||
+            base === 'manifest.webmanifest' ||
+            /^workbox-.*\.js$/.test(base)
+          ) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      }),
+    );
     app.use('/assets', (_req, res) => {
       res.status(404).json({error: 'الملف غير موجود'});
     });
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });
   }

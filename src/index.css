@@ -96,3 +96,10 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: #2dd4bf;
 }
+
+.gift-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+  contain: layout style paint;
+}
+
