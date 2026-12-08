@@ -1,7 +1,6 @@
 import {createDefaultCategories} from '../data/defaultCategories';
 import {EMBEDDED_GIFTS, type EmbeddedGiftEntry} from '../data/embeddedGifts';
 import bakedFolders from '../data/folders.json';
-import bakedGiftsJson from '../data/gifts.json';
 import mediaConfig from '../data/mediaConfig.json';
 import type {
   Category,
@@ -14,28 +13,9 @@ import type {
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
-export const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = (() => {
-  const byId = new Map<string, EmbeddedGiftEntry>();
-  if (Array.isArray(EMBEDDED_GIFTS)) {
-    for (const item of EMBEDDED_GIFTS) {
-      if (item && typeof item.id === 'string') {
-        byId.set(item.id, item);
-      }
-    }
-  }
-  if (Array.isArray(bakedGiftsJson)) {
-    for (const raw of bakedGiftsJson as MergedGiftEntry[]) {
-      if (raw && typeof raw.id === 'string' && !byId.has(raw.id)) {
-        byId.set(raw.id, {
-          ...raw,
-          embeddedVideoUrl: raw.file,
-          embeddedThumbnailUrl: null,
-        });
-      }
-    }
-  }
-  return Array.from(byId.values());
-})();
+export const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = Array.isArray(EMBEDDED_GIFTS)
+  ? EMBEDDED_GIFTS
+  : [];
 
 const IS_VITE_DEV =
   typeof import.meta.env !== 'undefined' ? Boolean(import.meta.env.DEV) : false;

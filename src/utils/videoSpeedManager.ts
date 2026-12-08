@@ -1,7 +1,7 @@
-const MAX_CONCURRENT_COVERS = 6;
-const SLOT_SAFETY_TIMEOUT_MS = 2600;
-const URGENT_LOCK_MAX_MS = 1600;
-const MAX_WARM_POOL = 4;
+const MAX_CONCURRENT_COVERS = 8;
+const SLOT_SAFETY_TIMEOUT_MS = 2200;
+const URGENT_LOCK_MAX_MS = 1400;
+const MAX_WARM_POOL = 8;
 
 interface QueuedCoverTask {
   id: string;
@@ -12,9 +12,32 @@ interface QueuedCoverTask {
 const activeCoverSlots = new Map<string, number>();
 const loadedCoverIds = new Set<string>();
 const pendingQueue: QueuedCoverTask[] = [];
+const preconnectedOrigins = new Set<string>();
 
 let urgentPlaybackLocked = false;
 let urgentLockTimer: number | null = null;
+
+export function preconnectUrlOrigin(rawUrl?: string | null): void {
+  if (typeof document === 'undefined' || !rawUrl) return;
+  if (!/^https?:\/\//i.test(rawUrl)) return;
+  try {
+    const origin = new URL(rawUrl).origin;
+    if (preconnectedOrigins.has(origin) || origin === window.location.origin) return;
+    preconnectedOrigins.add(origin);
+
+    const dnsLink = document.createElement('link');
+    dnsLink.rel = 'dns-prefetch';
+    dnsLink.href = origin;
+    document.head.appendChild(dnsLink);
+
+    const preLink = document.createElement('link');
+    preLink.rel = 'preconnect';
+    preLink.href = origin;
+    document.head.appendChild(preLink);
+  } catch {
+    // Ignore invalid URLs
+  }
+}
 
 function flushCoverQueue(): void {
   if (urgentPlaybackLocked) return;
@@ -91,7 +114,6 @@ export function acquireCoverSlot(
     return () => {};
   }
 
-  // Replace any stale pending request for the same ID
   const existingIdx = pendingQueue.findIndex((item) => item.id === giftId);
   if (existingIdx !== -1) {
     pendingQueue.splice(existingIdx, 1);
@@ -149,13 +171,15 @@ function ensureWarmContainer(): HTMLDivElement | null {
 }
 
 /**
- * Pre-buffers the start (t=0) of an MP4 video using a small hidden LRU pool
+ * Pre-buffers the start (t=0) of an MP4 video using an LRU pool
  * of native <video preload="auto"> elements (works seamlessly even without CORS).
  */
 export function warmVideoUrl(rawUrl?: string | null): void {
   if (typeof document === 'undefined' || !rawUrl) return;
   const cleanUrl = rawUrl.split('#')[0].trim();
   if (!cleanUrl || cleanUrl.startsWith('blob:')) return;
+
+  preconnectUrlOrigin(cleanUrl);
 
   const existing = warmPool.find((item) => item.url === cleanUrl);
   if (existing) {
@@ -186,4 +210,10 @@ export function warmVideoUrl(rawUrl?: string | null): void {
 
   targetEntry.video.src = cleanUrl;
   targetEntry.video.load();
+}
+
+export function warmBatchUrls(urls: Array<string | null | undefined>): void {
+  for (const url of urls) {
+    if (url) warmVideoUrl(url);
+  }
 }

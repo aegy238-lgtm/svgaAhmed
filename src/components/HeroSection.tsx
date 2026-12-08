@@ -1,6 +1,7 @@
 import {Film, Play, Plus} from 'lucide-react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
 
 interface HeroSectionProps {
@@ -124,6 +125,8 @@ export function HeroSection({
 
             {/* Left Flanking Recessed Card */}
             <div
+              onMouseEnter={() => sideLeftGift && warmVideoUrl(sideLeftGift.videoUrl)}
+              onPointerDown={() => sideLeftGift && warmVideoUrl(sideLeftGift.videoUrl)}
               onClick={() => sideLeftGift && onOpenGiftPreview(sideLeftGift)}
               className={`flex flex-col absolute left-0 sm:left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
                 sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
@@ -156,6 +159,8 @@ export function HeroSection({
 
             {/* Right Flanking Recessed Card */}
             <div
+              onMouseEnter={() => sideRightGift && warmVideoUrl(sideRightGift.videoUrl)}
+              onPointerDown={() => sideRightGift && warmVideoUrl(sideRightGift.videoUrl)}
               onClick={() => sideRightGift && onOpenGiftPreview(sideRightGift)}
               className={`flex flex-col absolute right-0 sm:right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
                 sideRightGift ? 'cursor-pointer' : 'pointer-events-none'

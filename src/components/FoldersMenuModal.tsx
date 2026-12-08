@@ -13,6 +13,7 @@ import {
 import {useEffect, useState} from 'react';
 import type {AppLanguage, ResourceFolderLink} from '../types/gift';
 import {copyToClipboard} from '../utils/media';
+import {preconnectUrlOrigin, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface FoldersMenuModalProps {
   isOpen: boolean;
@@ -62,6 +63,17 @@ export function FoldersMenuModal({
       setPreviewFolder(null);
       return;
     }
+    for (const folder of folders) {
+      preconnectUrlOrigin(folder.url);
+      if (folder.previewUrl) {
+        preconnectUrlOrigin(folder.previewUrl);
+        if (isVideoUrl(folder.previewUrl)) {
+          warmVideoUrl(folder.previewUrl);
+        }
+      } else if (isVideoUrl(folder.url)) {
+        warmVideoUrl(folder.url);
+      }
+    }
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (previewFolder) setPreviewFolder(null);
@@ -70,7 +82,7 @@ export function FoldersMenuModal({
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, previewFolder, onClose]);
+  }, [isOpen, previewFolder, folders, onClose]);
 
   if (!isOpen) return null;
 
@@ -94,6 +106,7 @@ export function FoldersMenuModal({
             autoPlay
             loop
             playsInline
+            preload="auto"
             className="w-full h-full object-contain"
           />
         </div>
@@ -278,6 +291,11 @@ export function FoldersMenuModal({
                 return (
                   <div
                     key={folder.id}
+                    onMouseEnter={() => {
+                      preconnectUrlOrigin(folder.url);
+                      const target = folder.previewUrl || folder.url;
+                      if (isVideoUrl(target)) warmVideoUrl(target);
+                    }}
                     className="p-3 rounded-xl bg-[#0D1424] border border-white/[0.08] hover:border-[#2DD4BF]/35 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                   >
                     <div className="flex items-center gap-3 min-w-0">

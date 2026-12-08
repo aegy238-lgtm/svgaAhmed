@@ -32,7 +32,13 @@ export function VideoFrameCover({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playingRef = useRef(playing);
-  const coverTimeRef = useRef(computeGiftCoverTime(gift?.duration, gift?.coverTime));
+  const explicitCoverTime =
+    typeof gift?.coverTime === 'number' && Number.isFinite(gift.coverTime) && gift.coverTime > 0
+      ? gift.coverTime
+      : null;
+  const coverTimeRef = useRef(
+    explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0,
+  );
   const frameReadyRef = useRef(false);
 
   const [hasEntered, setHasEntered] = useState(!lazy);
@@ -60,7 +66,7 @@ export function VideoFrameCover({
           observer.disconnect();
         }
       },
-      {rootMargin: '200px'},
+      {rootMargin: '220px'},
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -93,10 +99,11 @@ export function VideoFrameCover({
   });
 
   useEffect(() => {
-    coverTimeRef.current = computeGiftCoverTime(gift?.duration, gift?.coverTime);
+    coverTimeRef.current =
+      explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0;
     frameReadyRef.current = false;
     setFrameReady(false);
-  }, [gift?.id, gift?.duration, gift?.coverTime, activeSrc]);
+  }, [gift?.id, gift?.duration, explicitCoverTime, activeSrc]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -104,15 +111,17 @@ export function VideoFrameCover({
 
     if (playing) {
       video.preload = 'auto';
-      try {
-        video.currentTime = 0;
-      } catch {
-        // Ignore seek errors before metadata is ready
+      if (video.readyState >= 1 && video.currentTime > 0.25) {
+        try {
+          video.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is ready
+        }
       }
       void video.play().catch(() => {});
     } else {
       video.pause();
-      if (video.readyState >= 1) {
+      if (explicitCoverTime !== null && video.readyState >= 1) {
         const target = coverTimeRef.current;
         if (Math.abs(video.currentTime - target) > 0.12) {
           try {
@@ -123,12 +132,16 @@ export function VideoFrameCover({
         }
       }
     }
-  }, [playing, activeSrc, failed, shouldEnableVideo]);
+  }, [playing, activeSrc, failed, shouldEnableVideo, explicitCoverTime]);
 
-  const initialSeek = computeGiftCoverTime(gift?.duration, gift?.coverTime);
+  // Fast-start: load clean URL from byte 0 (single HTTP request + shares exact cache key with PhoneLightboxModal)
+  // Only append #t= fragment when user explicitly pinned a custom coverTime.
   const videoSrc =
-    activeSrc && !activeSrc.startsWith('blob:') && !activeSrc.includes('#')
-      ? `${activeSrc}#t=${initialSeek}`
+    explicitCoverTime !== null &&
+    activeSrc &&
+    !activeSrc.startsWith('blob:') &&
+    !activeSrc.includes('#')
+      ? `${activeSrc}#t=${computeGiftCoverTime(gift?.duration, explicitCoverTime)}`
       : activeSrc;
 
   const markReady = () => {
@@ -162,7 +175,7 @@ export function VideoFrameCover({
           {shouldEnableVideo && videoSrc && (
             <video
               ref={videoRef}
-              key={`${gift.id}-${activeSrc}`}
+              key={`${gift.id}-${videoSrc}`}
               src={videoSrc}
               muted
               loop
@@ -174,24 +187,28 @@ export function VideoFrameCover({
               onDragStart={(e) => e.preventDefault()}
               onLoadedMetadata={(e) => {
                 const video = e.currentTarget;
-                const realDuration =
-                  Number.isFinite(video.duration) && video.duration > 0
-                    ? video.duration
-                    : gift.duration;
-                const target = computeGiftCoverTime(realDuration, gift.coverTime);
-                coverTimeRef.current = target;
-
-                if (!playingRef.current) {
-                  video.pause();
-                  if (Math.abs(video.currentTime - target) > 0.12) {
+                if (explicitCoverTime !== null) {
+                  const realDuration =
+                    Number.isFinite(video.duration) && video.duration > 0
+                      ? video.duration
+                      : gift.duration;
+                  const target = computeGiftCoverTime(realDuration, explicitCoverTime);
+                  coverTimeRef.current = target;
+                  if (!playingRef.current && Math.abs(video.currentTime - target) > 0.12) {
                     try {
                       video.currentTime = target;
                     } catch {
                       // Ignore seek timing issues
                     }
                   }
-                } else {
+                }
+                if (playingRef.current) {
                   void video.play().catch(() => {});
+                } else {
+                  video.pause();
+                  if (video.readyState >= 2) {
+                    markReady();
+                  }
                 }
               }}
               onLoadedData={(e) => {
@@ -212,7 +229,7 @@ export function VideoFrameCover({
                 releaseCoverSlot(gift.id);
                 handleVideoError();
               }}
-              className={`${className} bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
+              className={`${className} bg-[#04070D] pointer-events-none select-none transition-opacity duration-150 ${
                 frameReady ? 'opacity-100' : 'opacity-0'
               }`}
             />

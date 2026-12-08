@@ -135,9 +135,11 @@ export function PhoneLightboxModal({
     const next1 = gifts[currentIndex + 1]?.videoUrl;
     const prev1 = gifts[currentIndex - 1]?.videoUrl;
     const next2 = gifts[currentIndex + 2]?.videoUrl;
+    const next3 = gifts[currentIndex + 3]?.videoUrl;
     if (next1) warmVideoUrl(next1);
     if (prev1) warmVideoUrl(prev1);
     if (next2) warmVideoUrl(next2);
+    if (next3) warmVideoUrl(next3);
   }, [gift?.id, currentIndex, gifts, isVideoReady]);
 
   useEffect(() => {
@@ -197,7 +199,7 @@ export function PhoneLightboxModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#03050B]/94 backdrop-blur-xl flex items-start md:items-center justify-center pt-14 pb-8 px-4 sm:p-8 overflow-y-auto"
+      className="fixed inset-0 z-50 bg-[#03050B]/95 backdrop-blur-xs flex items-start md:items-center justify-center pt-14 pb-8 px-4 sm:p-8 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="phone-lightbox-id"

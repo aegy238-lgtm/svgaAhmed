@@ -58,7 +58,7 @@ import {
   updateGift,
 } from './utils/api';
 import {probeBackendDownloadSupport} from './utils/download';
-import {setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
+import {preconnectUrlOrigin, setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
 
 const ITEMS_PER_PAGE = 24;
 const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
@@ -238,6 +238,17 @@ export default function App() {
     }
     refreshLibrary();
   }, [refreshLibrary]);
+
+  useEffect(() => {
+    if (!library) return;
+    if (library.cdnBaseUrl) {
+      preconnectUrlOrigin(library.cdnBaseUrl);
+    }
+    for (const folder of library.folders ?? []) {
+      preconnectUrlOrigin(folder.url);
+      if (folder.previewUrl) preconnectUrlOrigin(folder.previewUrl);
+    }
+  }, [library]);
 
   const categories = library?.categories ?? [];
   const gifts = library?.gifts ?? [];
