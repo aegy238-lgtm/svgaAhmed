@@ -144,16 +144,12 @@ export async function fetchLibrary(): Promise<LibraryData> {
           return {
             ...gift,
             videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
-            fallbackVideoUrl: gift.fallbackVideoUrl || embedded.embeddedVideoUrl || `/gifts/${gift.id}.mp4`,
             thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
             videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
           };
         }
 
-        return {
-          ...gift,
-          fallbackVideoUrl: gift.fallbackVideoUrl || embedded.embeddedVideoUrl,
-        };
+        return gift;
       });
     }
 

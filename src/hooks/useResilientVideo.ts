@@ -15,24 +15,15 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     const embeddedUrl = embeddedVideoById.get(gift.id);
     const list = [
       gift.videoUrl,
-      gift.externalVideoUrl,
       gift.fallbackVideoUrl,
-      embeddedUrl,
-      gift.merged && gift.sourceType !== 'external' ? `/gifts/${gift.id}.mp4` : undefined,
-      gift.sourceType !== 'external' && gift.videoFileName
-        ? `/api/media/videos/${gift.videoFileName}`
-        : undefined,
+      !gift.videoUrl ? embeddedUrl : undefined,
     ].filter((u): u is string => Boolean(u && u.trim()));
 
     return Array.from(new Set(list));
   }, [
     gift?.id,
     gift?.videoUrl,
-    gift?.externalVideoUrl,
     gift?.fallbackVideoUrl,
-    gift?.merged,
-    gift?.sourceType,
-    gift?.videoFileName,
   ]);
 
   const candidatesKey = candidates.join('|');

@@ -129,6 +129,49 @@ export default function App() {
     }
   }, [canShowDashboard, activeView]);
 
+  // Content & asset inspection guard in showcase view (blocks right-click on media, drag-saving, and DevTools shortcuts)
+  useEffect(() => {
+    const handleContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      e.preventDefault();
+    };
+
+    const handleDragStart = (e: DragEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'IMG' || target.tagName === 'VIDEO')) {
+        e.preventDefault();
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      const isF12 = e.key === 'F12';
+      const isInspectCombo =
+        ctrlOrMeta && e.shiftKey && (key === 'i' || key === 'j' || key === 'c' || key === 'k');
+      const isMacInspectCombo =
+        e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c');
+      const isSourceOrSave = ctrlOrMeta && (key === 'u' || key === 's');
+
+      if (isF12 || isInspectCombo || isMacInspectCombo || isSourceOrSave) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('dragstart', handleDragStart);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('dragstart', handleDragStart);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, []);
+
   const notify = useCallback(
     (type: ToastMessage['type'], title: string, description?: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -439,15 +482,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9]">
-      {/* Top Navigation Bar matching reference video 00:00–00:26 */}
-      <header className="sticky top-0 z-30 h-16 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06] px-4 sm:px-6 flex items-center justify-between gap-6">
+      {/* Top Navigation Bar */}
+      <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
           {activeView === 'showcase' && (
             <button
               type="button"
               onClick={() => setMobileSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+              className="lg:hidden p-1.5 sm:p-2 rounded-lg text-slate-300 hover:text-white hover:bg-white/[0.06] cursor-pointer shrink-0"
               aria-label={isAr ? 'فتح التصنيفات' : 'Open categories'}
             >
               <Menu className="w-5 h-5" />
@@ -460,12 +503,12 @@ export default function App() {
               setActiveView('showcase');
               window.scrollTo({top: 0, behavior: 'smooth'});
             }}
-            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
+            className="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none"
           >
-            <span className="w-8 h-8 rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shadow-[0_0_20px_rgba(45,212,191,0.3)] shrink-0">
-              <Crown className="w-4 h-4 stroke-[2.4]" />
+            <span className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shadow-[0_0_20px_rgba(45,212,191,0.3)] shrink-0">
+              <Crown className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.4]" />
             </span>
-            <span className="font-brand text-base sm:text-lg font-extrabold tracking-wide text-white">
+            <span className="font-brand text-sm sm:text-lg font-extrabold tracking-wide text-white">
               AHMED <span className="text-[#2DD4BF]">EFFECTS</span>
             </span>
           </button>
@@ -659,16 +702,16 @@ export default function App() {
               onToggleBox={toggleGiftInBox}
             />
 
-            {/* 3. THE COLLECTION — GALLERY (00:02–00:06 & 00:12–00:17) */}
-            <section id="gallery" className="flex-1 py-10 sm:py-14">
-              <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 space-y-6">
+            {/* 3. THE COLLECTION — GALLERY */}
+            <section id="gallery" className="flex-1 py-8 sm:py-14">
+              <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-10 space-y-5 sm:space-y-6">
                 {/* Gallery Title Row */}
                 <div className="flex items-end justify-between gap-4">
                   <div>
                     <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/80">
                       {isAr ? 'المجموعة الكاملة' : 'THE COLLECTION'}
                     </p>
-                    <h2 className="font-brand text-3xl sm:text-4xl font-bold text-white mt-1 tracking-tight">
+                    <h2 className="font-brand text-2xl sm:text-4xl font-bold text-white mt-1 tracking-tight">
                       {isAr ? 'المعرض' : 'Gallery'}
                     </h2>
                   </div>
@@ -677,9 +720,9 @@ export default function App() {
                   </span>
                 </div>
 
-                {/* Search Input + Compact Filters matching 00:05–00:16 */}
-                <div className="flex flex-col md:flex-row items-stretch md:items-center gap-3">
-                  <div className="relative flex-1 max-w-md">
+                {/* Search Input + Compact Filters */}
+                <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5 sm:gap-3">
+                  <div className="relative flex-1 md:max-w-md">
                     <Search className="w-4 h-4 text-slate-500 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="search"
@@ -692,11 +735,11 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-2">
                     <select
                       value={sizeFilter}
                       onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
-                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'الحجم' : 'Size'}
                     >
                       <option value="all">{isAr ? 'الحجم: الكل' : 'Size: All'}</option>
@@ -708,7 +751,7 @@ export default function App() {
                     <select
                       value={durationFilter}
                       onChange={(e) => setDurationFilter(e.target.value as DurationFilter)}
-                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'المدة' : 'Duration'}
                     >
                       <option value="all">{isAr ? 'المدة: الكل' : 'Duration: All'}</option>
@@ -720,7 +763,7 @@ export default function App() {
                     <select
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value as SortOption)}
-                      className="h-10 px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
+                      className="w-full sm:w-auto min-w-0 h-10 px-2 sm:px-3 rounded-xl bg-[#0A101B] border border-white/[0.1] text-[11px] sm:text-xs text-slate-300 focus:outline-none focus:border-[#2DD4BF]/55 cursor-pointer"
                       aria-label={isAr ? 'الترتيب' : 'Sort'}
                     >
                       <option value="newest">{isAr ? 'الأحدث' : 'Newest'}</option>
@@ -813,7 +856,7 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-4">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-6 gap-3 sm:gap-4">
                       {pageGifts.map((gift) => (
                         <PortraitGiftCard
                           key={gift.id}
@@ -827,10 +870,10 @@ export default function App() {
                       ))}
                     </div>
 
-                    {/* Centered Pagination Bar matching 00:05–00:06 */}
+                    {/* Centered Pagination Bar */}
                     {totalPages > 1 && (
-                      <div className="pt-8 flex flex-col items-center gap-3">
-                        <div className="flex items-center gap-1.5" dir="ltr">
+                      <div className="pt-6 sm:pt-8 flex flex-col items-center gap-3">
+                        <div className="flex flex-wrap items-center justify-center gap-1 sm:gap-1.5" dir="ltr">
                           <button
                             type="button"
                             disabled={safePage <= 1}
@@ -838,7 +881,7 @@ export default function App() {
                               setCurrentPage((p) => Math.max(1, p - 1));
                               document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
                             }}
-                            className="h-9 px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-[11px] sm:text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
                           >
                             <ChevronLeft className="w-3.5 h-3.5" />
                             <span>Prev</span>
@@ -846,7 +889,7 @@ export default function App() {
 
                           {paginationPages.map((item, index) =>
                             item === 'ellipsis' ? (
-                              <span key={`e-${index}`} className="px-2 text-xs text-slate-500">
+                              <span key={`e-${index}`} className="px-1.5 sm:px-2 text-xs text-slate-500">
                                 …
                               </span>
                             ) : (
@@ -857,7 +900,7 @@ export default function App() {
                                   setCurrentPage(item);
                                   document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
                                 }}
-                                className={`w-9 h-9 rounded-lg font-code text-xs font-semibold transition-colors cursor-pointer ${
+                                className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg font-code text-xs font-semibold transition-colors cursor-pointer ${
                                   item === safePage
                                     ? 'accent-gradient-bg text-[#04120F]'
                                     : 'bg-[#0A101B] border border-white/[0.08] text-slate-300 hover:border-[#2DD4BF]/40 hover:text-white'
@@ -875,14 +918,14 @@ export default function App() {
                               setCurrentPage((p) => Math.min(totalPages, p + 1));
                               document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
                             }}
-                            className="h-9 px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
+                            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[#0A101B] border border-white/[0.1] hover:border-[#2DD4BF]/40 text-[11px] sm:text-xs text-slate-300 hover:text-white inline-flex items-center gap-1 disabled:opacity-35 cursor-pointer"
                           >
                             <span>Next</span>
                             <ChevronRight className="w-3.5 h-3.5" />
                           </button>
                         </div>
 
-                        <p className="font-code text-[11px] text-slate-500 tabular-nums">
+                        <p className="font-code text-[11px] text-slate-500 tabular-nums text-center">
                           {isAr
                             ? `صفحة ${safePage} من ${totalPages} · عرض ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} من ${filteredGifts.length}`
                             : `Page ${safePage} of ${totalPages} · Showing ${startIdx + 1}–${Math.min(startIdx + ITEMS_PER_PAGE, filteredGifts.length)} of ${filteredGifts.length}`}
@@ -978,6 +1021,36 @@ export default function App() {
           />
         </>
       )}
+
+      {/* Floating WhatsApp Direct Contact Button */}
+      <a
+        href={`https://wa.me/201027633072?text=${encodeURIComponent(
+          isAr
+            ? 'مرحباً، أتواصل معكم بخصوص الهدايا في مكتبة أحمد'
+            : 'Hello, I am reaching out regarding Ahmed Gift Library',
+        )}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
+        title={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
+        className="group fixed bottom-5 left-5 z-40 flex items-center gap-2.5 h-13 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
+      >
+        <span
+          className="pointer-events-none absolute inset-0 rounded-full bg-[#25D366]/45 animate-ping opacity-40"
+          aria-hidden="true"
+        />
+        <svg
+          viewBox="0 0 32 32"
+          fill="currentColor"
+          className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 shrink-0"
+          aria-hidden="true"
+        >
+          <path d="M16.01 3.2c-7.07 0-12.8 5.73-12.8 12.8 0 2.26.59 4.46 1.71 6.4L3.1 28.8l6.58-1.73a12.76 12.76 0 0 0 6.33 1.67h.01c7.06 0 12.8-5.73 12.8-12.8 0-3.42-1.33-6.64-3.75-9.05A12.72 12.72 0 0 0 16.01 3.2Zm0 23.38h-.01a10.6 10.6 0 0 1-5.4-1.48l-.39-.23-3.9 1.02 1.04-3.8-.25-.4a10.56 10.56 0 0 1-1.62-5.64c0-5.86 4.77-10.63 10.63-10.63 2.84 0 5.5 1.11 7.51 3.12a10.56 10.56 0 0 1 3.11 7.51c0 5.86-4.77 10.63-10.72 10.63Zm5.83-7.96c-.32-.16-1.89-.93-2.18-1.04-.29-.11-.5-.16-.72.16-.21.32-.82 1.04-1.01 1.25-.19.21-.37.24-.69.08-.32-.16-1.35-.5-2.57-1.59-.95-.85-1.59-1.89-1.78-2.21-.19-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.19.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.72-1.73-.98-2.37-.26-.62-.52-.54-.72-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.57 1.15 3.09 1.31 3.3.16.21 2.26 3.45 5.47 4.84.76.33 1.36.53 1.82.68.77.24 1.46.21 2.01.13.61-.09 1.89-.77 2.15-1.52.27-.75.27-1.39.19-1.52-.08-.13-.29-.21-.61-.37Z" />
+        </svg>
+        <span className="relative z-10 hidden sm:inline text-xs font-bold tracking-wide">
+          {isAr ? 'واتساب' : 'WhatsApp'}
+        </span>
+      </a>
 
       {/* Local Dev-Only Exit Published Preview Helper (NEVER exists in real published builds because isTrueDevEnv is false) */}
       {isTrueDevEnv && simulatePublished && (

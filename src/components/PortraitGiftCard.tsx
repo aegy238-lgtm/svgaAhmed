@@ -53,13 +53,14 @@ export function PortraitGiftCard({
         setHovered(false);
         setVideoReady(false);
       }}
-      className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
+      className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden select-none ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
           : 'border-white/[0.08] hover:border-[#2DD4BF]/40'
-      } ${compact ? 'w-[188px] sm:w-[205px] shrink-0' : 'w-full'}`}
+      } ${compact ? 'w-[164px] sm:w-[205px] shrink-0' : 'w-full'}`}
+      onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Tall Vertical 9:14 Media Viewport matching reference video */}
+      {/* Tall Vertical 9:14 Media Viewport */}
       <div
         role="button"
         tabIndex={0}
@@ -79,9 +80,12 @@ export function PortraitGiftCard({
             src={resolvedThumbSrc}
             alt={gift.name}
             loading="lazy"
+            draggable={false}
             referrerPolicy="no-referrer"
+            onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
             onError={() => setThumbFailed(true)}
-            className={`w-full h-full object-cover transition-opacity duration-200 ${
+            className={`pointer-events-none w-full h-full object-cover transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />
@@ -91,7 +95,10 @@ export function PortraitGiftCard({
             muted
             playsInline
             preload="metadata"
-            className={`w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
+            controlsList="nodownload noplaybackrate"
+            disablePictureInPicture
+            onContextMenu={(e) => e.preventDefault()}
+            className={`pointer-events-none w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />
@@ -117,13 +124,16 @@ export function PortraitGiftCard({
             loop
             playsInline
             preload="metadata"
+            controlsList="nodownload noplaybackrate"
+            disablePictureInPicture
+            onContextMenu={(e) => e.preventDefault()}
             onLoadedData={() => setVideoReady(true)}
             onCanPlay={() => setVideoReady(true)}
             onError={() => {
               setVideoReady(false);
               handleVideoError();
             }}
-            className={`absolute inset-0 w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
+            className={`pointer-events-none absolute inset-0 w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
               videoReady ? 'opacity-100' : 'opacity-0'
             }`}
           />
@@ -151,8 +161,8 @@ export function PortraitGiftCard({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#0A101B] to-transparent" />
       </div>
 
-      {/* Card Metadata & Action Button matching 00:02–00:07 */}
-      <div className="p-3.5 pt-2.5 flex flex-col flex-1 gap-2">
+      {/* Card Metadata & Action Button */}
+      <div className="p-2.5 sm:p-3.5 pt-2 sm:pt-2.5 flex flex-col flex-1 gap-1.5 sm:gap-2">
         <div className="min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span

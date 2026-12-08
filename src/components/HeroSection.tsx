@@ -42,36 +42,39 @@ export function HeroSection({
   } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift)});
 
   return (
-    <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
-      <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-12 py-12 sm:py-16 lg:py-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
-          {/* Primary Text Column (matching 00:00 left side) */}
-          <div className="lg:col-span-6 space-y-6">
+    <section
+      className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden select-none"
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-16 lg:py-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
+          {/* Primary Text Column */}
+          <div className="lg:col-span-6 space-y-5 sm:space-y-6 text-center lg:text-start">
             <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
               {isAr
                 ? 'مكتبة خاصة · معاينة كاملة · جودة أصلية'
                 : 'CURATED · FULL LENGTH · READY TO PREVIEW'}
             </p>
 
-            <h1 className="font-brand text-4xl sm:text-5xl xl:text-[62px] font-extrabold leading-[1.06] tracking-tight text-white [text-wrap:balance]">
+            <h1 className="font-brand text-3xl sm:text-5xl xl:text-[62px] font-extrabold leading-[1.08] tracking-tight text-white [text-wrap:balance]">
               <span className="block">{isAr ? 'مكتبة أحمد' : 'Ahmed'}</span>
               <span className="block accent-gradient-text mt-1">
                 {isAr ? 'للهدايا المتحركة' : 'Gift Effects'}
               </span>
             </h1>
 
-            <p className="text-sm sm:text-base text-slate-400 max-w-md leading-relaxed">
+            <p className="text-sm sm:text-base text-slate-400 max-w-md mx-auto lg:mx-0 leading-relaxed">
               {isAr
                 ? 'أقوى تأثيرات وهدايا البث المباشر وغرف الصوت، مصنفة باحترافية وجاهزة للمعاينة الفورية والإضافة لصندوق الهدايا.'
                 : 'The strongest live gift effects, organized by category and ready to preview or add to your gift box.'}
             </p>
 
-            {/* Two Hero CTAs matching 00:00 */}
-            <div className="flex flex-wrap items-center gap-3 pt-1">
+            {/* Two Hero CTAs */}
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
               <button
                 type="button"
                 onClick={onExploreGallery}
-                className="h-11 px-6 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold transition-all duration-200 shadow-[0_8px_28px_rgba(45,212,191,0.22)] cursor-pointer whitespace-nowrap shrink-0"
+                className="h-10 sm:h-11 px-5 sm:px-6 rounded-xl accent-gradient-bg text-[#04120F] text-xs sm:text-sm font-bold transition-all duration-200 shadow-[0_8px_28px_rgba(45,212,191,0.22)] cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isAr ? 'استكشف الهدايا' : 'Explore effects'}
               </button>
@@ -79,46 +82,46 @@ export function HeroSection({
               <button
                 type="button"
                 onClick={onSeeVisualPicks}
-                className="h-11 px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="h-10 sm:h-11 px-5 sm:px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isAr ? 'المختارات المميزة' : 'See visual picks'}
               </button>
             </div>
 
-            {/* 3-Column Metric Row matching 00:00 (366 effects | 2 screen sizes | 6 brand looks) */}
-            <div className="pt-4 grid grid-cols-3 gap-6 max-w-md border-t border-white/[0.07]">
+            {/* 3-Column Metric Row */}
+            <div className="pt-4 grid grid-cols-3 gap-4 sm:gap-6 max-w-md mx-auto lg:mx-0 border-t border-white/[0.07]">
               <div>
-                <p className="font-brand text-2xl sm:text-3xl font-bold text-white tabular-nums">
+                <p className="font-brand text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {gifts.length}
                 </p>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
                   {isAr ? 'هدية متحركة' : 'effects'}
                 </p>
               </div>
               <div>
-                <p className="font-brand text-2xl sm:text-3xl font-bold text-white tabular-nums">
+                <p className="font-brand text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {categoriesCount}
                 </p>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
                   {isAr ? 'تصنيفات' : 'categories'}
                 </p>
               </div>
               <div>
-                <p className="font-brand text-2xl sm:text-3xl font-bold text-[#5EEAD4] tabular-nums">
+                <p className="font-brand text-xl sm:text-3xl font-bold text-[#5EEAD4] tabular-nums">
                   {mergedCount}
                 </p>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5">
                   {isAr ? 'مدمجة بالكود' : 'in code'}
                 </p>
               </div>
             </div>
           </div>
 
-          {/* Iconic 3D Phone + Flanking Preview Cards Showcase (matching 00:00 right side) */}
-          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[420px] sm:min-h-[480px]">
+          {/* Iconic 3D Phone + Flanking Preview Cards Showcase */}
+          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[405px] sm:min-h-[480px]">
             {/* Ambient Emerald Aura Behind Phone */}
             <div
-              className="pointer-events-none absolute w-[320px] h-[320px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
+              className="pointer-events-none absolute w-[280px] h-[280px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
               aria-hidden="true"
             />
 
@@ -133,8 +136,9 @@ export function HeroSection({
                 <img
                   src={getGiftThumbnailSrc(sideLeftGift)}
                   alt={sideLeftGift.name}
+                  draggable={false}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover opacity-80"
+                  className="pointer-events-none w-full h-full object-cover opacity-80"
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
@@ -160,8 +164,9 @@ export function HeroSection({
                 <img
                   src={getGiftThumbnailSrc(sideRightGift)}
                   alt={sideRightGift.name}
+                  draggable={false}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover opacity-80"
+                  className="pointer-events-none w-full h-full object-cover opacity-80"
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
@@ -177,14 +182,14 @@ export function HeroSection({
             </div>
 
             {/* Center Iconic Smartphone Frame */}
-            <div className="relative z-10 w-[238px] sm:w-[260px] h-[445px] sm:h-[480px] rounded-[40px] p-2.5 bg-gradient-to-b from-[#1E2B3E] via-[#0F1725] to-[#0A101B] border border-white/[0.16] shadow-[0_28px_80px_rgba(0,0,0,0.85),0_0_50px_rgba(45,212,191,0.14)]">
+            <div className="relative z-10 w-[216px] sm:w-[260px] h-[400px] sm:h-[480px] rounded-[36px] sm:rounded-[40px] p-2 sm:p-2.5 bg-gradient-to-b from-[#1E2B3E] via-[#0F1725] to-[#0A101B] border border-white/[0.16] shadow-[0_28px_80px_rgba(0,0,0,0.85),0_0_50px_rgba(45,212,191,0.14)]">
               {/* Dynamic Island Notch */}
-              <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-20 h-4 rounded-full bg-black border border-white/[0.08]" />
+              <div className="absolute top-3.5 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-16 sm:w-20 h-3.5 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
 
               {/* Inner Phone Screen */}
               <div
                 onClick={() => centerGift && onOpenGiftPreview(centerGift)}
-                className={`relative w-full h-full rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center ${
+                className={`relative w-full h-full rounded-[29px] sm:rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center ${
                   centerGift ? 'cursor-pointer group' : ''
                 }`}
               >
@@ -200,14 +205,18 @@ export function HeroSection({
                         loop
                         playsInline
                         preload="auto"
+                        controlsList="nodownload noplaybackrate"
+                        disablePictureInPicture
+                        onContextMenu={(e) => e.preventDefault()}
                         onError={handleVideoError}
-                        className="w-full h-full object-cover"
+                        className="pointer-events-none w-full h-full object-cover"
                       />
                     ) : centerGift.thumbnailUrl ? (
                       <img
                         src={getGiftThumbnailSrc(centerGift)}
                         alt={centerGift.name}
-                        className="w-full h-full object-cover"
+                        draggable={false}
+                        className="pointer-events-none w-full h-full object-cover"
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#0A1824] via-[#060C16] to-[#04070D]">

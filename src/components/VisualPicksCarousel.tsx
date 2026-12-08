@@ -40,12 +40,12 @@ export function VisualPicksCarousel({
   return (
     <section
       id="visual-picks"
-      className="border-b border-white/[0.06] py-10 sm:py-12"
+      className="border-b border-white/[0.06] py-8 sm:py-12"
     >
-      <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10">
-        <div className="flex items-end justify-between gap-4 mb-6">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-10">
+        <div className="flex items-end justify-between gap-4 mb-5 sm:mb-6">
           <div>
-            <h2 className="font-brand text-2xl sm:text-[28px] font-bold text-white tracking-tight">
+            <h2 className="font-brand text-xl sm:text-[28px] font-bold text-white tracking-tight">
               {isAr ? 'المختارات المميزة' : 'Visual picks'}
             </h2>
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
@@ -77,7 +77,7 @@ export function VisualPicksCarousel({
 
         <div
           ref={scrollRef}
-          className="flex items-stretch gap-4 overflow-x-auto no-scrollbar pb-2"
+          className="flex items-stretch gap-3 sm:gap-4 overflow-x-auto no-scrollbar pb-2"
         >
           {picks.map((gift) => (
             <PortraitGiftCard
