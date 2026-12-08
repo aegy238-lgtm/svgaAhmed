@@ -17,6 +17,49 @@ function loadMediaConfig(): {cdnBaseUrl?: string} {
   }
 }
 
+function findEntryById(giftId: string): MergedGiftEntry | undefined {
+  const fromEmbedded = Array.isArray(bakedManifest)
+    ? (bakedManifest as MergedGiftEntry[]).find((m) => m.id === giftId)
+    : undefined;
+  if (fromEmbedded) return fromEmbedded;
+
+  try {
+    const partsRoot = path.join(process.cwd(), 'src', 'data', 'gift-parts');
+    if (fs.existsSync(partsRoot)) {
+      const partDirs = fs
+        .readdirSync(partsRoot, {withFileTypes: true})
+        .filter((d) => d.isDirectory() && /^part-\d+$/i.test(d.name))
+        .map((d) => d.name);
+      for (const dirName of partDirs) {
+        const jsonPath = path.join(partsRoot, dirName, 'gifts.json');
+        if (!fs.existsSync(jsonPath)) continue;
+        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+        if (Array.isArray(parsed)) {
+          const found = parsed.find((m) => m && m.id === giftId);
+          if (found) return found as MergedGiftEntry;
+        }
+      }
+    }
+  } catch {
+    // Fall through to gifts.json
+  }
+
+  try {
+    const giftsJsonPath = path.join(process.cwd(), 'src', 'data', 'gifts.json');
+    if (fs.existsSync(giftsJsonPath)) {
+      const parsed = JSON.parse(fs.readFileSync(giftsJsonPath, 'utf8'));
+      if (Array.isArray(parsed)) {
+        const found = parsed.find((m) => m && m.id === giftId);
+        if (found) return found as MergedGiftEntry;
+      }
+    }
+  } catch {
+    // Ignore parse errors
+  }
+
+  return undefined;
+}
+
 function resolveExternalOrCdnUrl(entry: MergedGiftEntry, origin: string): string {
   const raw = entry.file || `/gifts/${entry.id}.mp4`;
   if (/^https?:\/\//i.test(raw)) return raw;
@@ -59,8 +102,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     return;
   }
 
-  const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
-  const entry = entries.find((m) => m.id === giftId);
+  const entry = findEntryById(giftId);
   if (!entry) {
     sendJson(res, 404, {error: 'ملف الفيديو غير موجود'});
     return;

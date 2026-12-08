@@ -124,17 +124,117 @@ async function parseJsonResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+async function fetchPublicManifestEntries(): Promise<MergedGiftEntry[]> {
+  try {
+    const indexRes = await fetch('/gifts-parts/index.json', {cache: 'no-store'});
+    if (indexRes.ok && (indexRes.headers.get('content-type') || '').includes('json')) {
+      const indexJson = (await indexRes.json()) as {
+        folders?: Array<{partId?: string}>;
+      };
+      const folders = Array.isArray(indexJson?.folders) ? indexJson.folders : [];
+      if (folders.length > 0) {
+        const partArrays = await Promise.all(
+          folders.map(async (folder) => {
+            if (!folder?.partId) return [] as MergedGiftEntry[];
+            const partRes = await fetch(`/gifts-parts/${folder.partId}.json`, {
+              cache: 'no-store',
+            });
+            if (!partRes.ok) return [] as MergedGiftEntry[];
+            const parsed = await partRes.json();
+            return Array.isArray(parsed) ? (parsed as MergedGiftEntry[]) : [];
+          }),
+        );
+        const combined = partArrays.flat().filter((x) => x && typeof x.id === 'string');
+        if (combined.length > 0) return combined;
+      }
+    }
+  } catch {
+    // Fall back to monolithic public/gifts-manifest.json
+  }
+
+  try {
+    const manifestRes = await fetch('/gifts-manifest.json', {cache: 'no-store'});
+    if (manifestRes.ok && (manifestRes.headers.get('content-type') || '').includes('json')) {
+      const parsed = await manifestRes.json();
+      if (Array.isArray(parsed)) {
+        return parsed.filter((x): x is MergedGiftEntry => Boolean(x && typeof x.id === 'string'));
+      }
+    }
+  } catch {
+    // Ignore network/parse errors
+  }
+
+  return [];
+}
+
+function buildLibraryFromEntries(
+  entries: MergedGiftEntry[],
+  categories?: Category[],
+  folders?: ResourceFolderLink[],
+  cdnBaseUrl = getStaticCdnBaseUrl(),
+): LibraryData {
+  const now = new Date().toISOString();
+  const gifts: Gift[] = entries
+    .map((entry) =>
+      embeddedEntryToGift(
+        {
+          ...entry,
+          embeddedVideoUrl: entry.file,
+          embeddedThumbnailUrl: null,
+        },
+        cdnBaseUrl,
+        now,
+      ),
+    )
+    .reverse();
+
+  const resolvedCats = categories && categories.length > 0 ? categories : FALLBACK_CATEGORIES;
+  const resolvedFolders = Array.isArray(folders)
+    ? folders
+    : ((Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[]);
+
+  return {
+    isDevMode: false,
+    nextSequence: gifts.length + 1,
+    cdnBaseUrl,
+    categories: resolvedCats,
+    gifts,
+    manifest: [],
+    folders: resolvedFolders,
+    stats: {
+      totalGifts: gifts.length,
+      mergedGifts: gifts.length,
+      totalSizeBytes: gifts.reduce((acc, g) => acc + g.size, 0),
+      totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size), 0),
+      optimizedGifts: gifts.filter((g) => g.optimized).length,
+      categoriesCount: resolvedCats.length,
+    },
+  };
+}
+
 export async function fetchLibrary(): Promise<LibraryData> {
   try {
     const res = await fetch('/api/library', {cache: 'no-store'});
     const data = await parseJsonResponse<LibraryData>(res);
     const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
 
-    if (!data.isDevMode && data.gifts.length === 0 && EMBEDDED_GIFTS.length > 0) {
-      return {
-        ...buildBakedFallbackLibrary(),
-        categories: data.categories.length > 0 ? data.categories : FALLBACK_CATEGORIES,
-      };
+    if (!data.isDevMode && data.gifts.length === 0) {
+      if (EMBEDDED_GIFTS.length > 0) {
+        return {
+          ...buildBakedFallbackLibrary(),
+          categories: data.categories.length > 0 ? data.categories : FALLBACK_CATEGORIES,
+          folders: Array.isArray(data.folders) ? data.folders : (bakedFolders as ResourceFolderLink[]),
+        };
+      }
+      const publicEntries = await fetchPublicManifestEntries();
+      if (publicEntries.length > 0) {
+        return buildLibraryFromEntries(
+          publicEntries,
+          data.categories,
+          data.folders,
+          data.cdnBaseUrl || getStaticCdnBaseUrl(),
+        );
+      }
     }
 
     if (embeddedById.size > 0) {
@@ -197,6 +297,13 @@ export async function fetchLibrary(): Promise<LibraryData> {
 
     return data;
   } catch {
+    if (EMBEDDED_GIFTS.length > 0) {
+      return buildBakedFallbackLibrary();
+    }
+    const publicEntries = await fetchPublicManifestEntries();
+    if (publicEntries.length > 0) {
+      return buildLibraryFromEntries(publicEntries);
+    }
     return buildBakedFallbackLibrary();
   }
 }
