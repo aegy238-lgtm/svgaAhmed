@@ -52,6 +52,7 @@ export function PortraitGiftCard({
         role="button"
         tabIndex={0}
         onFocus={handleWarmVideo}
+        onPointerDown={handleWarmVideo}
         onClick={() => onOpenPreview(gift)}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {

@@ -36,6 +36,11 @@ export function preconnectUrlOrigin(rawUrl?: string | null): void {
     dnsLink.href = origin;
     document.head.appendChild(dnsLink);
 
+    const mediaPreLink = document.createElement('link');
+    mediaPreLink.rel = 'preconnect';
+    mediaPreLink.href = origin;
+    document.head.appendChild(mediaPreLink);
+
     const preLink = document.createElement('link');
     preLink.rel = 'preconnect';
     preLink.href = origin;
@@ -223,6 +228,21 @@ export function warmVideoUrl(rawUrl?: string | null): void {
 
   targetEntry.video.src = cleanUrl;
   targetEntry.video.load();
+}
+
+export function pauseOtherWarmVideos(activeUrl?: string | null): void {
+  const cleanActive = activeUrl ? activeUrl.split('#')[0].trim() : '';
+  for (const entry of warmPool) {
+    if (!entry.url || entry.url === cleanActive) continue;
+    try {
+      entry.video.pause();
+      entry.video.removeAttribute('src');
+      entry.video.load();
+      entry.url = '';
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
 }
 
 export function warmBatchUrls(urls: Array<string | null | undefined>): void {

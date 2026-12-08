@@ -25,8 +25,8 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
-import {cacheGiftVideoInBackground, getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
-import {setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
+import {getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
+import {pauseOtherWarmVideos, setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
   gifts: Gift[];
@@ -64,8 +64,10 @@ export function PhoneLightboxModal({
   const [isPlaying, setIsPlaying] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
   const [isVideoReady, setIsVideoReady] = useState(false);
+  const [showSlowSpinner, setShowSlowSpinner] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
+  const shouldAutoPlayRef = useRef(true);
 
   const gift =
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
@@ -97,7 +99,7 @@ export function PhoneLightboxModal({
   }, [gift?.id]);
 
   useEffect(() => {
-    if (!gift) return;
+    if (!gift || isDownloadProxyKnownAvailable()) return;
     probeBackendDownloadSupport(gift.id).then(setProxyReady);
   }, [gift?.id]);
 
@@ -106,6 +108,7 @@ export function PhoneLightboxModal({
     isRecovering,
     failed: videoUnavailable,
     handleVideoError,
+    markPlaybackStarted,
   } = useResilientVideo({gift, enabled: Boolean(gift)});
 
   const hasPrev = currentIndex !== null && currentIndex > 0;
@@ -143,56 +146,78 @@ export function PhoneLightboxModal({
     if (!gift) {
       setUrgentPlaybackLock(false);
       setIsVideoReady(false);
+      setShowSlowSpinner(false);
       return;
     }
+    shouldAutoPlayRef.current = true;
     const alreadyBuffered = Boolean(
       videoRef.current && videoRef.current.readyState >= 2,
     );
     setIsVideoReady(alreadyBuffered);
+    setShowSlowSpinner(false);
     setUrgentPlaybackLock(!alreadyBuffered);
-    warmVideoUrl(getPreferredPlayUrl(gift));
+    pauseOtherWarmVideos(activeSrc);
+
+    if (alreadyBuffered) {
+      return () => {
+        setUrgentPlaybackLock(false);
+      };
+    }
+
+    const slowTimer = window.setTimeout(() => {
+      setShowSlowSpinner(true);
+    }, 600);
+
     return () => {
+      window.clearTimeout(slowTimer);
       setUrgentPlaybackLock(false);
     };
   }, [gift?.id, activeSrc]);
 
+  // Gently pre-warm ONLY immediate neighbor gifts after current gift starts playing
   useEffect(() => {
     if (!gift || currentIndex === null || !isVideoReady) return;
     const next1 = gifts[currentIndex + 1];
     const prev1 = gifts[currentIndex - 1];
-    const next2 = gifts[currentIndex + 2];
-    const next3 = gifts[currentIndex + 3];
-    if (next1) {
-      warmVideoUrl(getPreferredPlayUrl(next1));
-      void cacheGiftVideoInBackground(next1);
-    }
-    if (prev1) {
-      warmVideoUrl(getPreferredPlayUrl(prev1));
-      void cacheGiftVideoInBackground(prev1);
-    }
-    if (next2) warmVideoUrl(getPreferredPlayUrl(next2));
-    if (next3) warmVideoUrl(getPreferredPlayUrl(next3));
+    const t1 = next1
+      ? window.setTimeout(() => {
+          warmVideoUrl(getPreferredPlayUrl(next1));
+        }, 180)
+      : null;
+    const t2 = prev1
+      ? window.setTimeout(() => {
+          warmVideoUrl(getPreferredPlayUrl(prev1));
+        }, 420)
+      : null;
+
+    return () => {
+      if (t1 !== null) window.clearTimeout(t1);
+      if (t2 !== null) window.clearTimeout(t2);
+    };
   }, [gift?.id, currentIndex, gifts, isVideoReady]);
+
+  const tryAutoPlay = () => {
+    const video = videoRef.current;
+    if (!video || !shouldAutoPlayRef.current) return;
+    const p = video.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        setIsPlaying(true);
+      }).catch(() => {
+        video.muted = true;
+        setIsMuted(true);
+        const mutedPlay = video.play();
+        if (mutedPlay && typeof mutedPlay.then === 'function') {
+          mutedPlay
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        }
+      });
+    }
+  };
 
   useEffect(() => {
     if (!gift || !activeSrc || videoUnavailable || !videoRef.current) return;
-    const video = videoRef.current;
-
-    const tryAutoPlay = async () => {
-      try {
-        await video.play();
-        setIsPlaying(true);
-      } catch {
-        video.muted = true;
-        setIsMuted(true);
-        try {
-          await video.play();
-          setIsPlaying(true);
-        } catch {
-          setIsPlaying(false);
-        }
-      }
-    };
     tryAutoPlay();
   }, [gift?.id, activeSrc, videoUnavailable]);
 
@@ -206,8 +231,10 @@ export function PhoneLightboxModal({
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
+      shouldAutoPlayRef.current = true;
       video.play().then(() => setIsPlaying(true)).catch(() => {});
     } else {
+      shouldAutoPlayRef.current = false;
       video.pause();
       setIsPlaying(false);
     }
@@ -279,11 +306,15 @@ export function PhoneLightboxModal({
             >
               {isRecovering ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
-                  <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
-                    <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
-                    <span className="text-[11px] font-medium text-slate-200">
-                      {isAr ? 'جاري تحميل الفيديو...' : 'Loading video...'}
-                    </span>
+                  {posterSrc && (
+                    <img
+                      src={posterSrc}
+                      alt=""
+                      className="absolute inset-0 w-full h-full object-contain"
+                    />
+                  )}
+                  <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/70 border border-[#2DD4BF]/30 backdrop-blur-md">
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
                   </div>
                 </div>
               ) : videoUnavailable || !activeSrc ? (
@@ -319,26 +350,21 @@ export function PhoneLightboxModal({
                 </div>
               ) : (
                 <>
-                  {!isVideoReady && (
-                    <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#04070D] pointer-events-none">
-                      {posterSrc && (
-                        <img
-                          src={posterSrc}
-                          alt=""
-                          className="absolute inset-0 w-full h-full object-contain opacity-70"
-                        />
-                      )}
-                      <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
-                        <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
-                        <span className="text-[11px] font-medium text-slate-200">
-                          {isAr ? 'جاري تشغيل الهدية...' : 'Starting playback...'}
-                        </span>
-                      </div>
+                  {!isVideoReady && posterSrc && (
+                    <img
+                      src={posterSrc}
+                      alt=""
+                      className="pointer-events-none absolute inset-0 z-[1] w-full h-full object-contain bg-[#04070D]"
+                    />
+                  )}
+                  {!isVideoReady && showSlowSpinner && (
+                    <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/65 border border-[#2DD4BF]/30 backdrop-blur-sm">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
                     </div>
                   )}
                   <video
                     ref={videoRef}
-                    key={`${gift.id}-${activeSrc}`}
+                    key={gift.id}
                     src={activeSrc}
                     poster={posterSrc}
                     autoPlay
@@ -351,18 +377,29 @@ export function PhoneLightboxModal({
                     onContextMenu={(e) => e.preventDefault()}
                     onDragStart={(e) => e.preventDefault()}
                     onLoadedData={() => {
+                      markPlaybackStarted();
                       setIsVideoReady(true);
+                      setShowSlowSpinner(false);
                       setUrgentPlaybackLock(false);
+                      if (videoRef.current?.paused && shouldAutoPlayRef.current) {
+                        tryAutoPlay();
+                      }
                     }}
                     onCanPlay={() => {
+                      markPlaybackStarted();
                       setIsVideoReady(true);
+                      setShowSlowSpinner(false);
                       setUrgentPlaybackLock(false);
+                      if (videoRef.current?.paused && shouldAutoPlayRef.current) {
+                        tryAutoPlay();
+                      }
                     }}
                     onPlaying={() => {
+                      markPlaybackStarted();
                       setIsVideoReady(true);
+                      setShowSlowSpinner(false);
                       setIsPlaying(true);
                       setUrgentPlaybackLock(false);
-                      void cacheGiftVideoInBackground(gift);
                     }}
                     onPlay={() => setIsPlaying(true)}
                     onPause={() => setIsPlaying(false)}
@@ -370,7 +407,7 @@ export function PhoneLightboxModal({
                       setUrgentPlaybackLock(false);
                       handleVideoError();
                     }}
-                    className={`w-full h-full object-contain bg-[#04070D] pointer-events-none select-none transition-opacity duration-150 ${
+                    className={`relative z-[2] w-full h-full object-contain bg-transparent pointer-events-none select-none transition-opacity duration-75 ${
                       isVideoReady ? 'opacity-100' : 'opacity-0'
                     }`}
                   />

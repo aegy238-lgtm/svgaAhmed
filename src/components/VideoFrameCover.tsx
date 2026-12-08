@@ -265,7 +265,7 @@ export function VideoFrameCover({
   const shouldEnableVideo =
     Boolean(gift) && (playing || (needsVideoFallback && hasEntered && slotGranted));
 
-  const {activeSrc, failed, handleVideoError} = useResilientVideo({
+  const {activeSrc, failed, handleVideoError, markPlaybackStarted} = useResilientVideo({
     gift,
     enabled: shouldEnableVideo,
   });
@@ -521,6 +521,7 @@ export function VideoFrameCover({
                 }
               }}
               onLoadedData={(e) => {
+                markPlaybackStarted();
                 const video = e.currentTarget;
                 if (playingRef.current) {
                   markReady();
@@ -533,6 +534,7 @@ export function VideoFrameCover({
                 tryCaptureCoverImage(video);
               }}
               onCanPlay={(e) => {
+                markPlaybackStarted();
                 const video = e.currentTarget;
                 if (playingRef.current) {
                   markReady();
@@ -544,6 +546,7 @@ export function VideoFrameCover({
                 }
               }}
               onPlaying={() => {
+                markPlaybackStarted();
                 if (playingRef.current) {
                   markReady();
                 }

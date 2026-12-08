@@ -3,8 +3,10 @@ import type {Gift} from '../types/gift';
 import {RESOLVED_EMBEDDED_GIFTS} from '../utils/api';
 import {
   getCachedVideoBlob,
+  getMemoryVideoUrl,
   getSameOriginStreamUrl,
   isStreamProxyLikelyAvailable,
+  rememberMemoryVideoUrl,
 } from '../utils/phoneCache';
 
 const embeddedVideoById = new Map(
@@ -21,13 +23,14 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     if (!gift) return [];
     const embeddedUrl = embeddedVideoById.get(gift.id);
     const primaryUrl = gift.videoUrl;
-    const preferStreamProxy =
+    const hasStreamFallback =
       isStreamProxyLikelyAvailable() &&
       Boolean(primaryUrl && /^https?:\/\//i.test(primaryUrl));
 
+    // Direct CDN/source URL first for lowest latency; same-origin proxy as instant automatic fallback
     const list = [
-      preferStreamProxy ? getSameOriginStreamUrl(gift.id) : undefined,
       primaryUrl,
+      hasStreamFallback ? getSameOriginStreamUrl(gift.id) : undefined,
       gift.fallbackVideoUrl,
       !primaryUrl ? embeddedUrl : undefined,
     ].filter((u): u is string => Boolean(u && u.trim()));
@@ -37,55 +40,54 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
 
   const candidatesKey = candidates.join('|');
   const [attemptIndex, setAttemptIndex] = useState(0);
-  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [blobUrl, setBlobUrl] = useState<string | null>(() =>
+    gift ? getMemoryVideoUrl(gift.id) : null,
+  );
   const [isRecovering, setIsRecovering] = useState(false);
   const [failed, setFailed] = useState(false);
-  const blobUrlRef = useRef<string | null>(null);
+  const blobUrlRef = useRef<string | null>(blobUrl);
   const triedBlobFetchRef = useRef(false);
-
-  const revokeCurrentBlob = useCallback(() => {
-    if (blobUrlRef.current) {
-      URL.revokeObjectURL(blobUrlRef.current);
-      blobUrlRef.current = null;
-    }
-  }, []);
+  const playbackStartedRef = useRef(false);
 
   useEffect(() => {
-    revokeCurrentBlob();
+    const memUrl = gift ? getMemoryVideoUrl(gift.id) : null;
+    blobUrlRef.current = memUrl;
     setAttemptIndex(0);
-    setBlobUrl(null);
+    setBlobUrl(memUrl);
     setIsRecovering(false);
     setFailed(false);
     triedBlobFetchRef.current = false;
-  }, [gift?.id, candidatesKey, revokeCurrentBlob]);
+    playbackStartedRef.current = false;
+  }, [gift?.id, candidatesKey]);
 
-  // If this gift video is already saved in the phone's CacheStorage, serve it immediately from cache
+  // If this gift video is already saved in CacheStorage, serve it from cache if playback hasn't started yet
   useEffect(() => {
     if (!enabled || !gift || candidates.length === 0) return;
+    if (getMemoryVideoUrl(gift.id)) return;
     let cancelled = false;
 
     void getCachedVideoBlob(candidates).then((cachedBlob) => {
       if (cancelled || !cachedBlob) return;
       const objectUrl = URL.createObjectURL(cachedBlob);
-      revokeCurrentBlob();
-      blobUrlRef.current = objectUrl;
-      setBlobUrl(objectUrl);
-      setFailed(false);
+      rememberMemoryVideoUrl(gift.id, objectUrl);
+      if (!playbackStartedRef.current) {
+        blobUrlRef.current = objectUrl;
+        setBlobUrl(objectUrl);
+        setFailed(false);
+      }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [enabled, gift?.id, candidatesKey, candidates, revokeCurrentBlob]);
+  }, [enabled, gift?.id, candidatesKey, candidates]);
 
-  useEffect(() => {
-    return () => {
-      revokeCurrentBlob();
-    };
-  }, [revokeCurrentBlob]);
+  const markPlaybackStarted = useCallback(() => {
+    playbackStartedRef.current = true;
+  }, []);
 
   const tryFetchBlobFallback = useCallback(async () => {
-    if (triedBlobFetchRef.current || candidates.length === 0) {
+    if (!gift || triedBlobFetchRef.current || candidates.length === 0) {
       setFailed(true);
       setIsRecovering(false);
       return;
@@ -96,7 +98,7 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     const cachedBlob = await getCachedVideoBlob(candidates);
     if (cachedBlob) {
       const objectUrl = URL.createObjectURL(cachedBlob);
-      revokeCurrentBlob();
+      rememberMemoryVideoUrl(gift.id, objectUrl);
       blobUrlRef.current = objectUrl;
       setBlobUrl(objectUrl);
       setIsRecovering(false);
@@ -115,7 +117,7 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
         if (buffer.byteLength < 1024) continue;
         const mp4Blob = new Blob([buffer], {type: 'video/mp4'});
         const objectUrl = URL.createObjectURL(mp4Blob);
-        revokeCurrentBlob();
+        rememberMemoryVideoUrl(gift.id, objectUrl);
         blobUrlRef.current = objectUrl;
         setBlobUrl(objectUrl);
         setIsRecovering(false);
@@ -128,17 +130,25 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
 
     setIsRecovering(false);
     setFailed(true);
-  }, [candidates, revokeCurrentBlob]);
+  }, [gift, candidates]);
 
   const handleVideoError = useCallback(() => {
     if (!enabled || !gift) return;
     if (blobUrlRef.current) {
-      // Even the in-memory Blob failed to decode
+      // Cached in-memory Blob failed; fall back to live network candidate
+      blobUrlRef.current = null;
+      setBlobUrl(null);
+      playbackStartedRef.current = false;
+      if (candidates.length > 0) {
+        setAttemptIndex(0);
+        return;
+      }
       setFailed(true);
       setIsRecovering(false);
       return;
     }
     if (attemptIndex + 1 < candidates.length) {
+      playbackStartedRef.current = false;
       setAttemptIndex((idx) => idx + 1);
       return;
     }
@@ -153,5 +163,6 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
     isRecovering,
     failed: Boolean(gift && gift.videoAvailable === false && candidates.length === 0) || failed,
     handleVideoError,
+    markPlaybackStarted,
   };
 }

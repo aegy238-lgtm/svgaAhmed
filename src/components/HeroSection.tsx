@@ -42,6 +42,7 @@ export function HeroSection({
     activeSrc: centerVideoSrc,
     failed: videoError,
     handleVideoError,
+    markPlaybackStarted,
   } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift)});
 
   return (
@@ -222,6 +223,8 @@ export function HeroSection({
                         disablePictureInPicture
                         onContextMenu={(e) => e.preventDefault()}
                         onDragStart={(e) => e.preventDefault()}
+                        onLoadedData={markPlaybackStarted}
+                        onPlaying={markPlaybackStarted}
                         onError={handleVideoError}
                         className="w-full h-full object-cover pointer-events-none select-none"
                       />

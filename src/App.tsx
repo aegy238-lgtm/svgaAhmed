@@ -74,7 +74,11 @@ import {
   probeCoverProxySupport,
   probeStreamProxySupport,
 } from './utils/phoneCache';
-import {preconnectUrlOrigin, setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
+import {
+  pauseOtherWarmVideos,
+  preconnectUrlOrigin,
+  setUrgentPlaybackLock,
+} from './utils/videoSpeedManager';
 
 const ITEMS_PER_PAGE = 24;
 const GIFT_BOX_STORAGE_KEY = 'ahmed_gift_box_ids_v1';
@@ -394,8 +398,10 @@ export default function App() {
   }, [safePage, selectedCategoryId, searchQuery, sortBy, sizeFilter, durationFilter, gifts.length]);
 
   const openLightboxForGift = (gift: Gift, sourceList?: Gift[]) => {
+    const playUrl = getPreferredPlayUrl(gift);
     setUrgentPlaybackLock(true);
-    warmVideoUrl(getPreferredPlayUrl(gift));
+    pauseOtherWarmVideos(playUrl);
+    preconnectUrlOrigin(playUrl);
     const pool = sourceList && sourceList.length > 0 ? sourceList : filteredGifts.length > 0 ? filteredGifts : gifts;
     const idx = pool.findIndex((g) => g.id === gift.id);
     if (idx !== -1) {

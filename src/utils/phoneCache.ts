@@ -12,6 +12,8 @@ const VIDEO_META_STORAGE_KEY = 'ahmed_cached_videos_lru_v1';
 const MAX_CACHED_VIDEOS = 45;
 
 const memoryCoverUrls = new Map<string, string>();
+const memoryVideoUrls = new Map<string, string>();
+const MAX_MEMORY_VIDEO_URLS = 24;
 let cleanedLegacyCoverCache = false;
 let streamProxyAvailable: boolean | null = null;
 let streamProxyProbe: Promise<boolean> | null = null;
@@ -126,12 +128,39 @@ export function getSameOriginCoverUrl(gift: Pick<Gift, 'id' | 'coverTime'>): str
 }
 
 export function getPreferredPlayUrl(gift: Gift): string {
+  const mem = memoryVideoUrls.get(gift.id);
+  if (mem) return mem;
   const url = gift.videoUrl || '';
-  if (url.startsWith('blob:')) return url;
-  if (isStreamProxyLikelyAvailable() && /^https?:\/\//i.test(url)) {
+  if (url) return url;
+  if (isStreamProxyLikelyAvailable()) {
     return getSameOriginStreamUrl(gift.id);
   }
-  return url;
+  return '';
+}
+
+export function getMemoryVideoUrl(giftId: string): string | null {
+  return memoryVideoUrls.get(giftId) ?? null;
+}
+
+export function rememberMemoryVideoUrl(giftId: string, blobUrl: string): void {
+  if (!giftId || !blobUrl) return;
+  if (memoryVideoUrls.has(giftId)) {
+    memoryVideoUrls.delete(giftId);
+  }
+  memoryVideoUrls.set(giftId, blobUrl);
+  while (memoryVideoUrls.size > MAX_MEMORY_VIDEO_URLS) {
+    const oldestKey = memoryVideoUrls.keys().next().value;
+    if (!oldestKey) break;
+    const oldestUrl = memoryVideoUrls.get(oldestKey);
+    memoryVideoUrls.delete(oldestKey);
+    if (oldestUrl && oldestUrl.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(oldestUrl);
+      } catch {
+        // Ignore revoke errors
+      }
+    }
+  }
 }
 
 export function getMemoryCoverUrl(giftId: string): string | null {
