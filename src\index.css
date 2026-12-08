@@ -1,0 +1,98 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "Cairo", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-display: "Outfit", "Cairo", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #05080f;
+  --bg-surface: #0a101b;
+  --bg-card: #0d1422;
+  --accent-primary: #2dd4bf;
+  --accent-secondary: #10b981;
+  --accent-soft: #5eead4;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: #05080f;
+  color: #f1f5f9;
+  overflow-x: hidden;
+}
+
+.font-brand {
+  font-family: var(--font-display);
+}
+
+.font-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Signature Emerald-Teal Luxury Gradient */
+.accent-gradient-bg {
+  background: linear-gradient(135deg, #5eead4 0%, #2dd4bf 48%, #10b981 100%);
+}
+
+.accent-gradient-bg:hover {
+  background: linear-gradient(135deg, #99f6e4 0%, #5eead4 50%, #34d399 100%);
+}
+
+.accent-gradient-text {
+  background: linear-gradient(135deg, #99f6e4 0%, #2dd4bf 55%, #10b981 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Ambient Hero Glow matching reference cinema depth in Royal Emerald-Teal */
+.hero-ambient-glow {
+  background:
+    radial-gradient(620px circle at 72% 48%, rgba(45, 212, 191, 0.14), transparent 62%),
+    radial-gradient(480px circle at 24% 32%, rgba(16, 185, 129, 0.08), transparent 65%);
+}
+
+/* Orbital rings behind Lightbox Phone Mockup */
+.phone-orbital-ring {
+  border: 1px solid rgba(45, 212, 191, 0.16);
+  box-shadow: 0 0 60px rgba(45, 212, 191, 0.08) inset;
+}
+
+/* Hide scrollbar on horizontal visual picks carousel while preserving smooth scroll */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Sleek dark emerald-tinted scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: #05080f;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1a283d;
+  border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2dd4bf;
+}

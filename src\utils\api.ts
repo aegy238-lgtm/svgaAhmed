@@ -1,0 +1,447 @@
+import {createDefaultCategories} from '../data/defaultCategories';
+import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
+import bakedFolders from '../data/folders.json';
+import mediaConfig from '../data/mediaConfig.json';
+import type {
+  Category,
+  Gift,
+  LibraryData,
+  MediaConfig,
+  MergedGiftEntry,
+  ResourceFolderLink,
+} from '../types/gift';
+
+const FALLBACK_CATEGORIES = createDefaultCategories();
+
+function getStaticCdnBaseUrl(): string {
+  const raw = (mediaConfig as Partial<MediaConfig>)?.cdnBaseUrl;
+  return typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : '';
+}
+
+function resolveStaticUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
+  if (!pathOrUrl) return '';
+  if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
+  if (!cdnBaseUrl) return pathOrUrl;
+  const cleanRel = pathOrUrl.startsWith('/') ? pathOrUrl : `/${pathOrUrl}`;
+  return `${cdnBaseUrl}${cleanRel}`;
+}
+
+function buildBakedFallbackLibrary(): LibraryData {
+  const cdnBaseUrl = getStaticCdnBaseUrl();
+  const gifts: Gift[] = EMBEDDED_GIFTS
+    .map((entry) => {
+      const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+      const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
+      const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
+      const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
+      // Thumbnails disabled (size optimization): use video frame via #t= instead of image files.
+      const thumbnailUrl = null;
+
+      return {
+        id: entry.id,
+        name: entry.name,
+        categoryId: entry.categoryId || 'animated-gifts',
+        format: 'mp4' as const,
+        size: entry.size || 0,
+        originalSize: entry.originalSize || entry.size || 0,
+        optimized: Boolean(entry.optimized),
+        savedPercent: entry.savedPercent || 0,
+        duration: entry.duration || 0,
+        width: entry.width,
+        height: entry.height,
+        featured: Boolean(entry.featured),
+        sourceType: isExternal ? ('external' as const) : ('local' as const),
+        externalVideoUrl: isExternal ? rawVideo : null,
+        videoFileName: `${entry.id}.mp4`,
+        thumbnailFileName: null,
+        videoUrl,
+        fallbackVideoUrl,
+        thumbnailUrl,
+        createdAt: entry.mergedAt || new Date().toISOString(),
+        updatedAt: entry.mergedAt || new Date().toISOString(),
+        merged: true,
+        mergedAt: entry.mergedAt || new Date().toISOString(),
+        mergedFilePath: rawVideo,
+        videoAvailable: true,
+      };
+    })
+    .reverse();
+
+  const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
+
+  return {
+    isDevMode: false,
+    nextSequence: gifts.length + 1,
+    cdnBaseUrl,
+    categories: FALLBACK_CATEGORIES,
+    gifts,
+    manifest: [],
+    folders,
+    stats: {
+      totalGifts: gifts.length,
+      mergedGifts: gifts.length,
+      totalSizeBytes: gifts.reduce((acc, g) => acc + g.size, 0),
+      totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size), 0),
+      optimizedGifts: gifts.filter((g) => g.optimized).length,
+      categoriesCount: FALLBACK_CATEGORIES.length,
+    },
+  };
+}
+
+async function parseJsonResponse<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  const isJson = contentType.includes('application/json');
+  const rawText = await res.text();
+
+  let data: Record<string, unknown> | null = null;
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText) as Record<string, unknown>;
+    } catch {
+      data = null;
+    }
+  }
+
+  if (!res.ok) {
+    const message =
+      typeof data?.error === 'string'
+        ? data.error
+        : `فشل الطلب برمز الحالة (${res.status})`;
+    throw new Error(message);
+  }
+
+  if (!isJson || data === null) {
+    throw new Error('استجابة الخادم غير صالحة (توقع JSON) — يرجى المحاولة مرة أخرى');
+  }
+
+  return data as T;
+}
+
+export async function fetchLibrary(): Promise<LibraryData> {
+  try {
+    const res = await fetch('/api/library', {cache: 'no-store'});
+    const data = await parseJsonResponse<LibraryData>(res);
+    const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
+
+    if (!data.isDevMode && data.gifts.length === 0 && EMBEDDED_GIFTS.length > 0) {
+      return {
+        ...buildBakedFallbackLibrary(),
+        categories: data.categories.length > 0 ? data.categories : FALLBACK_CATEGORIES,
+      };
+    }
+
+    if (embeddedById.size > 0) {
+      data.gifts = data.gifts.map((gift) => {
+        const embedded = embeddedById.get(gift.id);
+        if (!embedded) return gift;
+
+        if (!data.isDevMode || gift.videoAvailable === false) {
+          return {
+            ...gift,
+            videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
+            fallbackVideoUrl: gift.fallbackVideoUrl,
+            thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
+            videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
+          };
+        }
+
+        return {
+          ...gift,
+          fallbackVideoUrl: gift.fallbackVideoUrl,
+        };
+      });
+    }
+
+    if (!Array.isArray(data.folders)) {
+      data.folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
+    }
+
+    return data;
+  } catch {
+    return buildBakedFallbackLibrary();
+  }
+}
+
+export async function uploadGiftFile(params: {
+  file: File;
+  name: string;
+  categoryId: string;
+  duration: number;
+  width?: number;
+  height?: number;
+  featured?: boolean;
+  optimize?: boolean;
+  thumbnailBlob?: Blob | null;
+}): Promise<{message: string; gift: Gift}> {
+  const formData = new FormData();
+  formData.append('video', params.file, params.file.name);
+  if (params.thumbnailBlob) {
+    formData.append('thumbnail', params.thumbnailBlob, 'thumb.jpg');
+  }
+  formData.append('name', params.name);
+  formData.append('categoryId', params.categoryId);
+  formData.append('duration', String(params.duration || 0));
+  if (params.featured) formData.append('featured', 'true');
+  if (params.optimize === false) formData.append('optimize', 'false');
+  if (params.width) formData.append('width', String(params.width));
+  if (params.height) formData.append('height', String(params.height));
+
+  const res = await fetch('/api/gifts/upload', {
+    method: 'POST',
+    body: formData,
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function createGiftFromUrl(params: {
+  videoUrl: string;
+  thumbnailUrl?: string;
+  name: string;
+  categoryId: string;
+  duration?: number;
+  size?: number;
+  width?: number;
+  height?: number;
+  featured?: boolean;
+  autoMerge?: boolean;
+}): Promise<{message: string; gift: Gift}> {
+  const res = await fetch('/api/gifts/from-url', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(params),
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function createGiftsFromUrlsBatch(
+  items: Array<{
+    videoUrl: string;
+    thumbnailUrl?: string;
+    name?: string;
+    categoryId: string;
+    featured?: boolean;
+    autoMerge?: boolean;
+  }>,
+): Promise<{
+  message: string;
+  gifts: Gift[];
+  mergedCount: number;
+  failed: Array<{index: number; videoUrl: string; error: string}>;
+}> {
+  const res = await fetch('/api/gifts/from-urls-batch', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({items}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function optimizeAllGifts(): Promise<{
+  message: string;
+  optimizedCount: number;
+  skippedCount: number;
+  totalSavedBytes: number;
+}> {
+  const res = await fetch('/api/gifts/optimize-all', {
+    method: 'POST',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function compressProject(): Promise<{
+  message: string;
+  compressedVideos: number;
+  dedupedBytes: number;
+  videosSavedBytes: number;
+  thumbsSavedBytes: number;
+  totalFreedBytes: number;
+}> {
+  const res = await fetch('/api/project/compress', {
+    method: 'POST',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function updateMediaConfig(cdnBaseUrl: string): Promise<{
+  message: string;
+  config: MediaConfig;
+}> {
+  const res = await fetch('/api/media-config', {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({cdnBaseUrl}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function relinkGiftVideo(params: {
+  id: string;
+  file: File;
+  duration?: number;
+}): Promise<{message: string; gift: Gift}> {
+  const formData = new FormData();
+  formData.append('video', params.file, params.file.name);
+  if (params.duration !== undefined && params.duration > 0) {
+    formData.append('duration', String(params.duration));
+  }
+  const res = await fetch(`/api/gifts/${encodeURIComponent(params.id)}/relink`, {
+    method: 'POST',
+    body: formData,
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function updateGift(
+  id: string,
+  payload: {name?: string; categoryId?: string; featured?: boolean},
+): Promise<{message: string; gift: Gift}> {
+  const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse<{message: string; gift: Gift}>(res);
+}
+
+export async function deleteGift(id: string): Promise<{message: string}> {
+  const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return parseJsonResponse<{message: string}>(res);
+}
+
+export async function atomicDeleteAllGifts(): Promise<{
+  message: string;
+  deletedCount: number;
+}> {
+  const res = await fetch('/api/gifts', {
+    method: 'DELETE',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({confirmPhrase: 'DELETE_ALL'}),
+  });
+  return parseJsonResponse<{message: string; deletedCount: number}>(res);
+}
+
+export async function mergeGiftToCode(id: string): Promise<{
+  message: string;
+  gift: Gift;
+  entry: MergedGiftEntry;
+  manifestCount: number;
+}> {
+  const res = await fetch(`/api/gifts/${encodeURIComponent(id)}/merge`, {
+    method: 'POST',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function unmergeGiftFromCode(id: string): Promise<{
+  message: string;
+  gift: Gift;
+}> {
+  const res = await fetch(`/api/gifts/${encodeURIComponent(id)}/merge`, {
+    method: 'DELETE',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function mergeAllGiftsToCode(ids?: string[]): Promise<{
+  message: string;
+  mergedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  manifestCount: number;
+}> {
+  const res = await fetch('/api/gifts/merge-all', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(ids ? {ids} : {}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function createCategory(
+  name: string,
+  nameEn?: string,
+): Promise<{
+  message: string;
+  category: Category;
+}> {
+  const res = await fetch('/api/categories', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, nameEn}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function renameCategory(
+  id: string,
+  name: string,
+  nameEn?: string,
+): Promise<{message: string; category: Category}> {
+  const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({name, nameEn}),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function deleteCategory(id: string): Promise<{message: string}> {
+  const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return parseJsonResponse(res);
+}
+
+export async function importBackupJson(payload: unknown): Promise<{
+  message: string;
+  importedCategories: number;
+  importedGifts: number;
+  skippedDuplicates: number;
+}> {
+  const res = await fetch('/api/backup/import', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function createFolderLink(payload: {
+  title: string;
+  url: string;
+  previewUrl?: string;
+  description?: string;
+}): Promise<{message: string; folder: ResourceFolderLink}> {
+  const res = await fetch('/api/folders', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function updateFolderLink(
+  id: string,
+  payload: {
+    title?: string;
+    url?: string;
+    previewUrl?: string;
+    description?: string;
+  },
+): Promise<{message: string; folder: ResourceFolderLink}> {
+  const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function deleteFolderLink(id: string): Promise<{message: string}> {
+  const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+  return parseJsonResponse(res);
+}
