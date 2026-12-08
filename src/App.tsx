@@ -10,17 +10,24 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import {useCallback, useEffect, useMemo, useState} from 'react';
-import {ConfirmDeleteModal} from './components/ConfirmDeleteModal';
-import {DevDashboard} from './components/DevDashboard';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
 import {GiftBoxDrawer} from './components/GiftBoxDrawer';
 import {HeroSection} from './components/HeroSection';
 import {PhoneLightboxModal} from './components/PhoneLightboxModal';
 import {PortraitGiftCard} from './components/PortraitGiftCard';
 import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
-import {UploadModal} from './components/UploadModal';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
+
+const DevDashboard = lazy(() =>
+  import('./components/DevDashboard').then((m) => ({default: m.DevDashboard})),
+);
+const UploadModal = lazy(() =>
+  import('./components/UploadModal').then((m) => ({default: m.UploadModal})),
+);
+const ConfirmDeleteModal = lazy(() =>
+  import('./components/ConfirmDeleteModal').then((m) => ({default: m.ConfirmDeleteModal})),
+);
 import type {
   AppLanguage,
   DurationFilter,
@@ -625,41 +632,49 @@ export default function App() {
         </div>
       ) : activeView === 'dashboard' && canShowDashboard ? (
         <main className="flex-1">
-          <DevDashboard
-            lang={lang}
-            gifts={gifts}
-            categories={categories}
-            manifest={manifest}
-            cdnBaseUrl={library?.cdnBaseUrl}
-            stats={library?.stats}
-            mergingIds={mergingIds}
-            isMergingAll={isMergingAll}
-            onBackToShowcase={() => setActiveView('showcase')}
-            onPreviewPublishedMode={() => {
-              setSimulatePublished(true);
-              setActiveView('showcase');
-              notify(
-                'info',
-                isAr
-                  ? 'أنت الآن تعاين النسخة المنشورة (بدون لوحة التحكم)'
-                  : 'Previewing published visitor view (Dashboard hidden)',
-              );
-            }}
-            onOpenUpload={() => setUploadOpen(true)}
-            onMergeSingle={handleMergeGift}
-            onUnmergeSingle={handleUnmergeGift}
-            onMergeAll={() => handleMergeAll()}
-            onInlineUpdateGift={handleUpdateGift}
-            onDeleteGift={(g) => setDeleteTarget(g)}
-            onPreviewGift={(g) => openLightboxForGift(g, gifts)}
-            onAddCategory={handleAddCategory}
-            onRenameCategory={handleRenameCategory}
-            onDeleteCategory={handleDeleteCategory}
-            onImportBackup={handleImportBackup}
-            onRefreshLibrary={refreshLibrary}
-            onAtomicDeleteAll={handleAtomicDeleteAll}
-            onNotify={notify}
-          />
+          <Suspense
+            fallback={
+              <div className="p-10 text-center text-xs text-slate-400">
+                {isAr ? 'جاري تحميل لوحة التحكم...' : 'Loading dashboard...'}
+              </div>
+            }
+          >
+            <DevDashboard
+              lang={lang}
+              gifts={gifts}
+              categories={categories}
+              manifest={manifest}
+              cdnBaseUrl={library?.cdnBaseUrl}
+              stats={library?.stats}
+              mergingIds={mergingIds}
+              isMergingAll={isMergingAll}
+              onBackToShowcase={() => setActiveView('showcase')}
+              onPreviewPublishedMode={() => {
+                setSimulatePublished(true);
+                setActiveView('showcase');
+                notify(
+                  'info',
+                  isAr
+                    ? 'أنت الآن تعاين النسخة المنشورة (بدون لوحة التحكم)'
+                    : 'Previewing published visitor view (Dashboard hidden)',
+                );
+              }}
+              onOpenUpload={() => setUploadOpen(true)}
+              onMergeSingle={handleMergeGift}
+              onUnmergeSingle={handleUnmergeGift}
+              onMergeAll={() => handleMergeAll()}
+              onInlineUpdateGift={handleUpdateGift}
+              onDeleteGift={(g) => setDeleteTarget(g)}
+              onPreviewGift={(g) => openLightboxForGift(g, gifts)}
+              onAddCategory={handleAddCategory}
+              onRenameCategory={handleRenameCategory}
+              onDeleteCategory={handleDeleteCategory}
+              onImportBackup={handleImportBackup}
+              onRefreshLibrary={refreshLibrary}
+              onAtomicDeleteAll={handleAtomicDeleteAll}
+              onNotify={notify}
+            />
+          </Suspense>
         </main>
       ) : (
         <div className="flex-1 flex min-w-0">
@@ -1028,9 +1043,9 @@ export default function App() {
         onNotify={notify}
       />
 
-      {/* DEV-ONLY MODALS — never mounted in published builds */}
-      {canShowDashboard && (
-        <>
+      {/* DEV-ONLY MODALS — code-split & never mounted in published builds */}
+      {canShowDashboard && (uploadOpen || deleteTarget) && (
+        <Suspense fallback={null}>
           <UploadModal
             isOpen={uploadOpen}
             categories={categories}
@@ -1054,7 +1069,7 @@ export default function App() {
             onCancel={() => setDeleteTarget(null)}
             onConfirm={handleConfirmDelete}
           />
-        </>
+        </Suspense>
       )}
 
       {/* Floating WhatsApp Direct Contact Watermark Button */}

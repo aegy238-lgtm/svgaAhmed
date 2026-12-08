@@ -1283,7 +1283,7 @@ export function DevDashboard({
                 </li>
                 <li>
                   {isAr
-                    ? 'سجل المكتبة وملفات الكود (gifts-manifest.json و gifts.json)'
+                    ? 'سجل المكتبة وملف الكود (gifts-manifest.json)'
                     : 'Library registry and manifest JSON files'}
                 </li>
                 <li>

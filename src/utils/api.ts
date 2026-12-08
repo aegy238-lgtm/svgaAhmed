@@ -1,6 +1,5 @@
 import {createDefaultCategories} from '../data/defaultCategories';
 import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
-import bakedManifest from '../data/gifts.json';
 import mediaConfig from '../data/mediaConfig.json';
 import type {Category, Gift, LibraryData, MediaConfig, MergedGiftEntry} from '../types/gift';
 
@@ -21,22 +20,13 @@ function resolveStaticUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: stri
 
 function buildBakedFallbackLibrary(): LibraryData {
   const cdnBaseUrl = getStaticCdnBaseUrl();
-  const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
-  const rawEntries =
-    EMBEDDED_GIFTS.length > 0
-      ? EMBEDDED_GIFTS
-      : ((Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[]);
-
-  const gifts: Gift[] = rawEntries
+  const gifts: Gift[] = EMBEDDED_GIFTS
     .map((entry) => {
-      const embedded = embeddedById.get(entry.id);
       const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
-      const localPath = `/api/stream/${entry.id}`;
-      const videoUrl = resolveStaticUrl(localPath, cdnBaseUrl) || localPath;
-      const fallbackVideoUrl = videoUrl !== localPath ? localPath : undefined;
-      const localThumb = isExternal
-        ? embedded?.embeddedThumbnailUrl || entry.thumbnail || null
-        : embedded?.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
+      const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
+      const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
+      const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
+      const localThumb = entry.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
       const thumbnailUrl = localThumb
         ? resolveStaticUrl(localThumb, cdnBaseUrl) || localThumb
         : null;
@@ -55,7 +45,7 @@ function buildBakedFallbackLibrary(): LibraryData {
         height: entry.height,
         featured: Boolean(entry.featured),
         sourceType: isExternal ? ('external' as const) : ('local' as const),
-        externalVideoUrl: null,
+        externalVideoUrl: isExternal ? rawVideo : null,
         videoFileName: `${entry.id}.mp4`,
         thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
         videoUrl,
@@ -65,7 +55,7 @@ function buildBakedFallbackLibrary(): LibraryData {
         updatedAt: entry.mergedAt || new Date().toISOString(),
         merged: true,
         mergedAt: entry.mergedAt || new Date().toISOString(),
-        mergedFilePath: localPath,
+        mergedFilePath: rawVideo,
         videoAvailable: true,
       };
     })

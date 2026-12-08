@@ -11,10 +11,27 @@ import {
   X,
 } from 'lucide-react';
 import {useState} from 'react';
+import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import type {AppLanguage, Gift} from '../types/gift';
-import {copyToClipboard, getGiftThumbnailSrc} from '../utils/media';
+import {copyToClipboard} from '../utils/media';
 
 const WHATSAPP_PHONE = '201027633072';
+
+function GiftDrawerThumb({gift}: {gift: Gift}) {
+  const {src, failed, handleError} = useGiftThumbnail(gift);
+  if (!src || failed) return <Film className="w-4 h-4 text-slate-500" />;
+  return (
+    <img
+      src={src}
+      alt={gift.name}
+      draggable={false}
+      referrerPolicy="no-referrer"
+      onContextMenu={(e) => e.preventDefault()}
+      onError={handleError}
+      className="w-full h-full object-cover select-none pointer-events-none"
+    />
+  );
+}
 
 interface GiftBoxDrawerProps {
   isOpen: boolean;
@@ -171,18 +188,7 @@ export function GiftBoxDrawer({
                   className="w-12 h-14 rounded-lg bg-[#05080F] overflow-hidden shrink-0 border border-white/[0.08] flex items-center justify-center cursor-pointer"
                   title={isAr ? 'معاينة' : 'Preview'}
                 >
-                  {gift.thumbnailUrl ? (
-                    <img
-                      src={getGiftThumbnailSrc(gift)}
-                      alt={gift.name}
-                      draggable={false}
-                      referrerPolicy="no-referrer"
-                      onContextMenu={(e) => e.preventDefault()}
-                      className="w-full h-full object-cover select-none pointer-events-none"
-                    />
-                  ) : (
-                    <Film className="w-4 h-4 text-slate-500" />
-                  )}
+                  <GiftDrawerThumb gift={gift} />
                 </button>
 
                 <div className="flex-1 min-w-0">

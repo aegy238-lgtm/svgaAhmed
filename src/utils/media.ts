@@ -198,3 +198,45 @@ export function getGiftThumbnailSrc(
   const tag = gift?.updatedAt || gift?.mergedAt;
   return tag ? `${raw}?v=${encodeURIComponent(tag)}` : raw;
 }
+
+const packedDataUrlCache = new Map<string, string>();
+let thumbIndexPromise: Promise<Record<string, number>> | null = null;
+const thumbPackPromises = new Map<number, Promise<void>>();
+
+function loadThumbIndex(): Promise<Record<string, number>> {
+  if (!thumbIndexPromise) {
+    thumbIndexPromise = fetch('/thumbs/index.json')
+      .then((res) => (res.ok ? (res.json() as Promise<Record<string, number>>) : {}))
+      .catch(() => ({}));
+  }
+  return thumbIndexPromise;
+}
+
+function loadThumbPack(packNum: number): Promise<void> {
+  const existing = thumbPackPromises.get(packNum);
+  if (existing) return existing;
+  const promise = fetch(`/thumbs/pack-${packNum}.json`)
+    .then((res) => (res.ok ? (res.json() as Promise<Record<string, string>>) : {}))
+    .then((entries) => {
+      for (const [id, b64] of Object.entries(entries)) {
+        if (typeof b64 === 'string' && b64.length > 0) {
+          packedDataUrlCache.set(id, `data:image/jpeg;base64,${b64}`);
+        }
+      }
+    })
+    .catch(() => {});
+  thumbPackPromises.set(packNum, promise);
+  return promise;
+}
+
+export async function resolvePackedThumbDataUrl(giftId: string): Promise<string | null> {
+  if (!giftId) return null;
+  const cached = packedDataUrlCache.get(giftId);
+  if (cached) return cached;
+  const index = await loadThumbIndex();
+  const packNum = index[giftId];
+  if (!packNum) return null;
+  await loadThumbPack(packNum);
+  return packedDataUrlCache.get(giftId) ?? null;
+}
+

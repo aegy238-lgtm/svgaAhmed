@@ -1,7 +1,7 @@
 import {Film, Play, Plus} from 'lucide-react';
+import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {getGiftThumbnailSrc} from '../utils/media';
 
 interface HeroSectionProps {
   lang: AppLanguage;
@@ -34,6 +34,10 @@ export function HeroSection({
   const centerGift = showcasePool[0] ?? null;
   const sideLeftGift = showcasePool[1] ?? null;
   const sideRightGift = showcasePool[2] ?? null;
+
+  const leftThumb = useGiftThumbnail(sideLeftGift);
+  const rightThumb = useGiftThumbnail(sideRightGift);
+  const centerThumb = useGiftThumbnail(centerGift);
 
   const {
     activeSrc: centerVideoSrc,
@@ -129,13 +133,14 @@ export function HeroSection({
                 sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
-              {sideLeftGift?.thumbnailUrl ? (
+              {sideLeftGift?.thumbnailUrl && !leftThumb.failed && leftThumb.src ? (
                 <img
-                  src={getGiftThumbnailSrc(sideLeftGift)}
+                  src={leftThumb.src}
                   alt={sideLeftGift.name}
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onContextMenu={(e) => e.preventDefault()}
+                  onError={leftThumb.handleError}
                   className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
@@ -158,13 +163,14 @@ export function HeroSection({
                 sideRightGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
-              {sideRightGift?.thumbnailUrl ? (
+              {sideRightGift?.thumbnailUrl && !rightThumb.failed && rightThumb.src ? (
                 <img
-                  src={getGiftThumbnailSrc(sideRightGift)}
+                  src={rightThumb.src}
                   alt={sideRightGift.name}
                   draggable={false}
                   referrerPolicy="no-referrer"
                   onContextMenu={(e) => e.preventDefault()}
+                  onError={rightThumb.handleError}
                   className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
@@ -199,7 +205,7 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
-                        poster={getGiftThumbnailSrc(centerGift) || undefined}
+                        poster={centerThumb.src || undefined}
                         autoPlay
                         muted
                         loop
@@ -212,12 +218,13 @@ export function HeroSection({
                         onError={handleVideoError}
                         className="w-full h-full object-cover pointer-events-none select-none"
                       />
-                    ) : centerGift.thumbnailUrl ? (
+                    ) : centerGift.thumbnailUrl && !centerThumb.failed && centerThumb.src ? (
                       <img
-                        src={getGiftThumbnailSrc(centerGift)}
+                        src={centerThumb.src}
                         alt={centerGift.name}
                         draggable={false}
                         onContextMenu={(e) => e.preventDefault()}
+                        onError={centerThumb.handleError}
                         className="w-full h-full object-cover pointer-events-none select-none"
                       />
                     ) : (

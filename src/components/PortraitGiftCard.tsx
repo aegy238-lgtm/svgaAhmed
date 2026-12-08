@@ -1,8 +1,8 @@
 import {Check, Film, Play} from 'lucide-react';
 import {useEffect, useState} from 'react';
+import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {getGiftThumbnailSrc} from '../utils/media';
 
 interface PortraitGiftCardProps {
   gift: Gift;
@@ -25,8 +25,13 @@ export function PortraitGiftCard({
 }: PortraitGiftCardProps) {
   const isAr = lang === 'ar';
   const [hovered, setHovered] = useState(false);
-  const [thumbFailed, setThumbFailed] = useState(false);
   const [videoReady, setVideoReady] = useState(false);
+
+  const {
+    src: resolvedThumbSrc,
+    failed: thumbFailed,
+    handleError: handleThumbError,
+  } = useGiftThumbnail(gift);
 
   const {
     activeSrc,
@@ -40,8 +45,6 @@ export function PortraitGiftCard({
 
   const canPlayHoverVideo = hovered && !videoFailed && Boolean(activeSrc);
   const showHoverVideo = canPlayHoverVideo && videoReady;
-
-  const resolvedThumbSrc = getGiftThumbnailSrc(gift);
 
   const durationText =
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
@@ -84,7 +87,7 @@ export function PortraitGiftCard({
             referrerPolicy="no-referrer"
             onContextMenu={(e) => e.preventDefault()}
             onDragStart={(e) => e.preventDefault()}
-            onError={() => setThumbFailed(true)}
+            onError={handleThumbError}
             className={`w-full h-full object-cover pointer-events-none select-none transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}

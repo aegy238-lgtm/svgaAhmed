@@ -1,5 +1,5 @@
 {
-  "nextSequence": 181,
+  "nextSequence": 183,
   "categories": [
     {
       "id": "animated-gifts",
@@ -73,6 +73,52 @@
     }
   ],
   "gifts": [
+    {
+      "id": "GIFT_000182",
+      "name": "dddccc.2-1",
+      "categoryId": "animated-gifts",
+      "format": "mp4",
+      "size": 3055201,
+      "duration": 8,
+      "width": 332,
+      "height": 720,
+      "featured": false,
+      "sourceType": "external",
+      "externalVideoUrl": "https://basepic.com/jqhup7We/dddccc.2-1.mp4",
+      "videoFileName": "GIFT_000182.mp4",
+      "thumbnailFileName": "GIFT_000182.jpg",
+      "videoUrl": "https://basepic.com/jqhup7We/dddccc.2-1.mp4",
+      "thumbnailUrl": "/thumbnails/GIFT_000182.jpg",
+      "createdAt": "2026-12-08T00:58:37.740Z",
+      "updatedAt": "2026-12-08T00:58:37.740Z",
+      "merged": true,
+      "mergedAt": "2026-12-08T00:58:37.741Z",
+      "mergedFilePath": "https://basepic.com/jqhup7We/dddccc.2-1.mp4",
+      "videoAvailable": true
+    },
+    {
+      "id": "GIFT_000181",
+      "name": "dddccc.1-1",
+      "categoryId": "animated-gifts",
+      "format": "mp4",
+      "size": 3692698,
+      "duration": 10.05,
+      "width": 332,
+      "height": 720,
+      "featured": false,
+      "sourceType": "external",
+      "externalVideoUrl": "https://basepic.com/d6n5XdMN/dddccc.1-1.mp4",
+      "videoFileName": "GIFT_000181.mp4",
+      "thumbnailFileName": "GIFT_000181.jpg",
+      "videoUrl": "https://basepic.com/d6n5XdMN/dddccc.1-1.mp4",
+      "thumbnailUrl": "/thumbnails/GIFT_000181.jpg",
+      "createdAt": "2026-12-08T00:58:37.672Z",
+      "updatedAt": "2026-12-08T00:58:37.672Z",
+      "merged": true,
+      "mergedAt": "2026-12-08T00:58:37.741Z",
+      "mergedFilePath": "https://basepic.com/d6n5XdMN/dddccc.1-1.mp4",
+      "videoAvailable": true
+    },
     {
       "id": "GIFT_000180",
       "name": "إطار 63",

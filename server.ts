@@ -1,12 +1,10 @@
-import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
-import {Readable} from 'stream';
-import type {ReadableStream as WebReadableStream} from 'stream/web';
 import {fileURLToPath} from 'url';
 import {createServer as createViteServer} from 'vite';
+import zlib from 'zlib';
 import {
   compressThumbnailJpeg,
   extractThumbnailWithFfmpeg,
@@ -29,57 +27,19 @@ const DB_PATH = path.resolve(STORAGE_DIR, 'library.json');
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
 const MERGED_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
 const MERGED_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbnails');
+const PACKED_THUMBS_DIR = path.resolve(PUBLIC_DIR, 'thumbs');
 const PUBLIC_MANIFEST_PATH = path.resolve(PUBLIC_DIR, 'gifts-manifest.json');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
 const DIST_GIFTS_DIR = path.resolve(DIST_DIR, 'gifts');
 const DIST_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbnails');
+const DIST_PACKED_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbs');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
-const SRC_MANIFEST_PATH = path.resolve(SRC_DATA_DIR, 'gifts.json');
 const SRC_EMBEDDED_TS_PATH = path.resolve(SRC_DATA_DIR, 'embeddedGifts.ts');
 const SRC_MEDIA_CONFIG_PATH = path.resolve(SRC_DATA_DIR, 'mediaConfig.json');
-const SRC_ASSETS_GIFTS_DIR = path.resolve(ROOT_DIR, 'src', 'assets', 'gifts');
-const SRC_ASSETS_THUMBS_DIR = path.resolve(ROOT_DIR, 'src', 'assets', 'thumbnails');
 
 const GIFT_ID_REGEX = /^GIFT_\d{6,}$/;
 const SAFE_MEDIA_REGEX = /^[A-Za-z0-9_-]+\.(mp4|jpg|jpeg|png|webp)$/;
 const SAFE_CATEGORY_ID_REGEX = /^[a-z0-9-]{2,64}$/;
-const STREAM_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;
-const STREAM_SECRET = crypto
-  .createHash('sha256')
-  .update(`${ROOT_DIR}:${process.env.STREAM_SECRET || process.env.GEMINI_API_KEY || 'ahmed-gift-stream-guard'}`)
-  .digest('hex');
-
-function signStreamToken(giftId: string): string {
-  const exp = Date.now() + STREAM_TOKEN_TTL_MS;
-  const sig = crypto
-    .createHmac('sha256', STREAM_SECRET)
-    .update(`${giftId}:${exp}`)
-    .digest('hex')
-    .slice(0, 24);
-  return `${exp}.${sig}`;
-}
-
-function verifyStreamToken(giftId: string, rawToken: unknown): boolean {
-  if (typeof rawToken !== 'string') return false;
-  const parts = rawToken.split('.');
-  if (parts.length !== 2) return false;
-  const exp = Number(parts[0]);
-  const sig = parts[1];
-  if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
-  const expected = crypto
-    .createHmac('sha256', STREAM_SECRET)
-    .update(`${giftId}:${exp}`)
-    .digest('hex')
-    .slice(0, 24);
-  if (sig.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected));
-}
-
-function isDirectDocumentRequest(req: express.Request): boolean {
-  const dest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
-  const mode = String(req.headers['sec-fetch-mode'] || '').toLowerCase();
-  return dest === 'document' || dest === 'iframe' || mode === 'navigate';
-}
 
 interface StoredLibrary {
   nextSequence: number;
@@ -127,19 +87,44 @@ function requireDevMode(
   next();
 }
 
+const packedThumbCache = new Map<string, Buffer>();
+let packedThumbsLoaded = false;
+
+function ensureThumbPacksLoaded() {
+  if (packedThumbsLoaded) return;
+  packedThumbsLoaded = true;
+  const packDir = fs.existsSync(PACKED_THUMBS_DIR)
+    ? PACKED_THUMBS_DIR
+    : fs.existsSync(DIST_PACKED_THUMBS_DIR)
+      ? DIST_PACKED_THUMBS_DIR
+      : null;
+  if (!packDir) return;
+  try {
+    for (const file of fs.readdirSync(packDir)) {
+      if (!/^pack-\d+\.json$/.test(file)) continue;
+      const raw = JSON.parse(fs.readFileSync(path.join(packDir, file), 'utf8')) as Record<
+        string,
+        string
+      >;
+      for (const [giftId, b64] of Object.entries(raw)) {
+        if (typeof b64 === 'string' && b64.length > 0) {
+          packedThumbCache.set(giftId, Buffer.from(b64, 'base64'));
+        }
+      }
+    }
+  } catch {
+    // Ignore pack load errors
+  }
+}
+
+function getPackedThumbBuffer(fileNameOrId: string): Buffer | null {
+  ensureThumbPacksLoaded();
+  const id = fileNameOrId.replace(/\.(jpg|jpeg|png|webp)$/i, '');
+  return packedThumbCache.get(id) ?? null;
+}
+
 function ensureDirectories() {
-  for (const dir of [
-    STORAGE_DIR,
-    UPLOADS_DIR,
-    THUMBNAILS_DIR,
-    TMP_UPLOAD_DIR,
-    PUBLIC_DIR,
-    MERGED_GIFTS_DIR,
-    MERGED_THUMBS_DIR,
-    SRC_DATA_DIR,
-    SRC_ASSETS_GIFTS_DIR,
-    SRC_ASSETS_THUMBS_DIR,
-  ]) {
+  for (const dir of [STORAGE_DIR, PUBLIC_DIR, SRC_DATA_DIR]) {
     fs.mkdirSync(dir, {recursive: true});
   }
 }
@@ -153,25 +138,21 @@ function resolveSafePath(baseDir: string, fileName: string): string {
   return resolved;
 }
 
-function atomicWriteJson(filePath: string, data: unknown) {
+function atomicWriteJson(filePath: string, data: unknown, pretty = true) {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, {recursive: true});
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), 'utf8');
+  fs.writeFileSync(tmpPath, pretty ? JSON.stringify(data, null, 2) : JSON.stringify(data), 'utf8');
   fs.renameSync(tmpPath, filePath);
 }
 
 function readManifest(): MergedGiftEntry[] {
   try {
-    const target = fs.existsSync(PUBLIC_MANIFEST_PATH)
-      ? PUBLIC_MANIFEST_PATH
-      : SRC_MANIFEST_PATH;
-    if (!fs.existsSync(target)) {
+    if (!fs.existsSync(PUBLIC_MANIFEST_PATH)) {
       atomicWriteJson(PUBLIC_MANIFEST_PATH, []);
-      atomicWriteJson(SRC_MANIFEST_PATH, []);
       return [];
     }
-    const raw = fs.readFileSync(target, 'utf8');
+    const raw = fs.readFileSync(PUBLIC_MANIFEST_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
@@ -209,7 +190,7 @@ function resolveWithCdn(relativeOrUrl: string | null | undefined, cdnBaseUrl: st
 }
 
 function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
-  const items: string[] = [];
+  const rows: string[] = [];
 
   for (const entry of entries) {
     if (!GIFT_ID_REGEX.test(entry.id)) continue;
@@ -222,12 +203,13 @@ function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
       }
       const publicVideoPath = resolveSafePath(MERGED_GIFTS_DIR, `${entry.id}.mp4`);
       if (!fs.existsSync(publicVideoPath) && existingVideo !== publicVideoPath) {
+        fs.mkdirSync(MERGED_GIFTS_DIR, {recursive: true});
         fs.copyFileSync(existingVideo, publicVideoPath);
       }
     }
 
     const thumbPath = entry.thumbnail ?? null;
-    if (thumbPath && !/^https?:\/\//i.test(thumbPath)) {
+    if (thumbPath && !/^https?:\/\//i.test(thumbPath) && !getPackedThumbBuffer(entry.id)) {
       const publicThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${entry.id}.jpg`);
       if (!fs.existsSync(publicThumbPath)) {
         const existingThumb = findExistingFile(
@@ -235,39 +217,25 @@ function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
           `${entry.id}.jpg`,
         );
         if (existingThumb && existingThumb !== publicThumbPath) {
+          fs.mkdirSync(MERGED_THUMBS_DIR, {recursive: true});
           fs.copyFileSync(existingThumb, publicThumbPath);
         }
       }
     }
 
-    const safeStreamUrl = `/api/stream/${entry.id}`;
-    const fileExpr = JSON.stringify(safeStreamUrl);
-    const thumbExpr = JSON.stringify(thumbPath);
+    const directFile = isExternal ? entry.file : `/gifts/${entry.id}.mp4`;
+    const flags =
+      (entry.featured ? 1 : 0) |
+      (!isExternal ? 2 : 0) |
+      (thumbPath === null ? 4 : 0);
 
-    items.push(`  {
-    id: ${JSON.stringify(entry.id)},
-    name: ${JSON.stringify(entry.name)},
-    format: 'mp4',
-    file: ${fileExpr},
-    thumbnail: ${thumbExpr},
-    embeddedVideoUrl: ${fileExpr},
-    embeddedThumbnailUrl: ${thumbExpr},
-    categoryId: ${JSON.stringify(entry.categoryId || 'animated-gifts')},
-    size: ${Number(entry.size || 0)},
-    originalSize: ${Number(entry.originalSize || entry.size || 0)},
-    optimized: ${Boolean(entry.optimized)},
-    savedPercent: ${Number(entry.savedPercent || 0)},
-    duration: ${Number(entry.duration || 0)},
-    width: ${entry.width ? Number(entry.width) : 'undefined'},
-    height: ${entry.height ? Number(entry.height) : 'undefined'},
-    featured: ${Boolean(entry.featured)},
-    sourceType: ${JSON.stringify(entry.sourceType || (isExternal ? 'external' : 'local'))},
-    mergedAt: ${JSON.stringify(entry.mergedAt || '')},
-  },`);
+    rows.push(
+      `  [${JSON.stringify(entry.id)},${JSON.stringify(entry.name)},${JSON.stringify(entry.categoryId || 'animated-gifts')},${JSON.stringify(directFile)},${Number(entry.size || 0)},${Number(entry.duration || 0)},${Number(entry.width || 0)},${Number(entry.height || 0)},${JSON.stringify(entry.mergedAt || '')},${flags}],`,
+    );
   }
 
   const lines = [
-    '// Auto-generated by AHMED GIFT LIBRARY (protected stream manifest).',
+    '// Auto-generated by AHMED GIFT LIBRARY (compact direct media manifest).',
     "import type {MergedGiftEntry} from '../types/gift';",
     '',
     'export interface EmbeddedGiftEntry extends MergedGiftEntry {',
@@ -275,9 +243,37 @@ function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
     '  embeddedThumbnailUrl: string | null;',
     '}',
     '',
-    'export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [',
-    ...items,
+    'type CompactDirectTuple = [string, string, string, string, number, number, number, number, string, number];',
+    '',
+    'const RAW: CompactDirectTuple[] = [',
+    ...rows,
     '];',
+    '',
+    'export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = RAW.map(',
+    '  ([id, name, categoryId, file, size, duration, width, height, mergedAt, flags]) => {',
+    '    const thumbnail = (flags & 4) !== 0 ? null : `/thumbnails/${id}.jpg`;',
+    '    return {',
+    '      id,',
+    '      name,',
+    "      format: 'mp4',",
+    '      file,',
+    '      thumbnail,',
+    '      embeddedVideoUrl: file,',
+    '      embeddedThumbnailUrl: thumbnail,',
+    '      categoryId,',
+    '      size,',
+    '      originalSize: size,',
+    '      optimized: false,',
+    '      savedPercent: 0,',
+    '      duration,',
+    '      width: width || undefined,',
+    '      height: height || undefined,',
+    '      featured: (flags & 1) !== 0,',
+    "      sourceType: (flags & 2) !== 0 ? 'local' : 'external',",
+    '      mergedAt,',
+    '    };',
+    '  },',
+    ');',
     '',
   ];
 
@@ -287,13 +283,7 @@ function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
 }
 
 function writeManifest(entries: MergedGiftEntry[]) {
-  atomicWriteJson(PUBLIC_MANIFEST_PATH, entries);
-  // Keep src/data/gifts.json free of raw upstream video URLs so client JS bundles stay protected
-  const sanitizedForBundle = entries.map((entry) => ({
-    ...entry,
-    file: `/api/stream/${entry.id}`,
-  }));
-  atomicWriteJson(SRC_MANIFEST_PATH, sanitizedForBundle);
+  atomicWriteJson(PUBLIC_MANIFEST_PATH, entries, false);
   writeEmbeddedGiftsModule(entries);
 }
 
@@ -301,16 +291,14 @@ function isEmbeddedModuleInSync(entries: MergedGiftEntry[]): boolean {
   try {
     if (!fs.existsSync(SRC_EMBEDDED_TS_PATH)) return false;
     const content = fs.readFileSync(SRC_EMBEDDED_TS_PATH, 'utf8');
-    // Force regeneration if legacy static MP4 imports or raw external URLs are present
-    if (content.includes('../assets/gifts/')) return false;
-    if (content.includes('https://') || content.includes('http://')) return false;
-    if (content.includes('  }\n  {')) return false;
+    if (!content.includes('type CompactDirectTuple =')) return false;
+    if (content.includes('/api/stream/')) return false;
     for (const entry of entries) {
-      if (!content.includes(`id: ${JSON.stringify(entry.id)}`)) {
+      if (!content.includes(`[${JSON.stringify(entry.id)},`)) {
         return false;
       }
     }
-    const idCount = Array.from(content.matchAll(/id: '(GIFT_\d{6,})'|id: "(GIFT_\d{6,})"/g)).length;
+    const idCount = Array.from(content.matchAll(/\["(GIFT_\d{6,})",/g)).length;
     if (idCount !== entries.length) {
       return false;
     }
@@ -502,7 +490,7 @@ function findValidGiftVideo(giftId: string, videoFileName?: string): string | nu
   const candidates = Array.from(
     new Set([`${giftId}.mp4`, ...(videoFileName ? [videoFileName] : [])]),
   );
-  const dirs = [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, SRC_ASSETS_GIFTS_DIR, UPLOADS_DIR];
+  const dirs = [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, UPLOADS_DIR];
   for (const name of candidates) {
     for (const dir of dirs) {
       try {
@@ -534,8 +522,6 @@ function cleanupGiftAssets(
     safeUnlink(resolveSafePath(THUMBNAILS_DIR, `${giftId}.jpg`));
     safeUnlink(resolveSafePath(MERGED_GIFTS_DIR, `${giftId}.mp4`));
     safeUnlink(resolveSafePath(MERGED_THUMBS_DIR, `${giftId}.jpg`));
-    safeUnlink(resolveSafePath(SRC_ASSETS_GIFTS_DIR, `${giftId}.mp4`));
-    safeUnlink(resolveSafePath(SRC_ASSETS_THUMBS_DIR, `${giftId}.jpg`));
     safeUnlink(resolveSafePath(DIST_GIFTS_DIR, `${giftId}.mp4`));
     safeUnlink(resolveSafePath(DIST_THUMBS_DIR, `${giftId}.jpg`));
   } catch {
@@ -607,9 +593,7 @@ function buildLibraryResponse(isDevMode: boolean) {
     const manifestEntry = manifestById.get(gift.id);
     const hasMergedFile = isExternal
       ? true
-      : Boolean(
-          findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR, SRC_ASSETS_GIFTS_DIR], `${gift.id}.mp4`),
-        );
+      : Boolean(findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR], `${gift.id}.mp4`));
     const actuallyMerged = Boolean(manifestEntry && hasMergedFile);
     const mergedFilePath = actuallyMerged
       ? isExternal
@@ -641,17 +625,18 @@ function buildLibraryResponse(isDevMode: boolean) {
     writeManifest(validManifest);
   }
 
-  // Hydrate or mask all video URLs behind signed /api/stream/:id endpoints so upstream links and direct files are never leaked
+  // Return direct MP4 video URLs so videos stream directly in all deployments (Node server & static builds)
   if (gifts.length === 0 && validManifest.length > 0) {
     gifts = [...validManifest].reverse().map((entry) => {
       const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file);
-      const hasThumb = Boolean(
-        findExistingFile(
-          [MERGED_THUMBS_DIR, DIST_THUMBS_DIR, SRC_ASSETS_THUMBS_DIR, THUMBNAILS_DIR],
-          `${entry.id}.jpg`,
-        ),
-      );
-      const signedStreamUrl = `/api/stream/${entry.id}?st=${signStreamToken(entry.id)}`;
+      const hasThumb =
+        Boolean(getPackedThumbBuffer(entry.id)) ||
+        Boolean(
+          findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR, THUMBNAILS_DIR], `${entry.id}.jpg`),
+        );
+      const localPath = `/gifts/${entry.id}.mp4`;
+      const videoUrl = isExternal ? entry.file : resolveWithCdn(localPath, cdnBaseUrl) || localPath;
+      const fallbackVideoUrl = !isExternal && videoUrl !== localPath ? localPath : undefined;
       const localThumbPath = hasThumb ? `/thumbnails/${entry.id}.jpg` : entry.thumbnail || null;
       return {
         id: entry.id,
@@ -667,17 +652,17 @@ function buildLibraryResponse(isDevMode: boolean) {
         height: entry.height,
         featured: Boolean(entry.featured),
         sourceType: isExternal ? 'external' : 'local',
-        externalVideoUrl: null,
+        externalVideoUrl: isExternal ? entry.file : null,
         videoFileName: `${entry.id}.mp4`,
         thumbnailFileName: entry.thumbnail ? `${entry.id}.jpg` : null,
-        videoUrl: signedStreamUrl,
-        fallbackVideoUrl: undefined,
+        videoUrl,
+        fallbackVideoUrl,
         thumbnailUrl: resolveWithCdn(localThumbPath, cdnBaseUrl) || localThumbPath,
         createdAt: entry.mergedAt || new Date().toISOString(),
         updatedAt: entry.mergedAt || new Date().toISOString(),
         merged: true,
         mergedAt: entry.mergedAt || new Date().toISOString(),
-        mergedFilePath: `/api/stream/${entry.id}`,
+        mergedFilePath: isExternal ? entry.file : localPath,
         videoAvailable: true,
       };
     });
@@ -688,9 +673,14 @@ function buildLibraryResponse(isDevMode: boolean) {
         Boolean(g.externalVideoUrl && /^https?:\/\//i.test(g.externalVideoUrl));
 
       if (isExternal) {
-        const hasPublicThumb = Boolean(
-          findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${g.id}.jpg`),
-        );
+        const manifestEntry = manifestById.get(g.id);
+        const directUrl =
+          (g.externalVideoUrl && /^https?:\/\//i.test(g.externalVideoUrl) ? g.externalVideoUrl : null) ||
+          (manifestEntry?.file && /^https?:\/\//i.test(manifestEntry.file) ? manifestEntry.file : null) ||
+          g.videoUrl;
+        const hasPublicThumb =
+          Boolean(getPackedThumbBuffer(g.id)) ||
+          Boolean(findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${g.id}.jpg`));
         const hasPrivateThumb = Boolean(
           g.thumbnailFileName && findExistingFile([THUMBNAILS_DIR], g.thumbnailFileName),
         );
@@ -707,22 +697,20 @@ function buildLibraryResponse(isDevMode: boolean) {
         return {
           ...g,
           sourceType: 'external',
-          externalVideoUrl: null,
-          videoUrl: `/api/stream/${g.id}?st=${signStreamToken(g.id)}`,
+          externalVideoUrl: directUrl,
+          videoUrl: directUrl,
           fallbackVideoUrl: undefined,
-          mergedFilePath: g.merged ? `/api/stream/${g.id}` : null,
+          mergedFilePath: g.merged ? directUrl : null,
           thumbnailUrl: resolveWithCdn(thumbUrl, cdnBaseUrl) || thumbUrl,
           videoAvailable: true,
         };
       }
 
-      const hasMergedFile = Boolean(
-        findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR, SRC_ASSETS_GIFTS_DIR], `${g.id}.mp4`),
-      );
+      const hasMergedFile = Boolean(findExistingFile([MERGED_GIFTS_DIR, DIST_GIFTS_DIR], `${g.id}.mp4`));
       const hasUploadFile = Boolean(findExistingFile([UPLOADS_DIR], g.videoFileName));
-      const hasPublicThumb = Boolean(
-        findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR, SRC_ASSETS_THUMBS_DIR], `${g.id}.jpg`),
-      );
+      const hasPublicThumb =
+        Boolean(getPackedThumbBuffer(g.id)) ||
+        Boolean(findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${g.id}.jpg`));
       const hasPrivateThumb = Boolean(
         g.thumbnailFileName && findExistingFile([THUMBNAILS_DIR], g.thumbnailFileName),
       );
@@ -733,14 +721,24 @@ function buildLibraryResponse(isDevMode: boolean) {
           : g.thumbnailUrl;
 
       const available = hasMergedFile || hasUploadFile;
+      const localVideoPath = hasMergedFile
+        ? `/gifts/${g.id}.mp4`
+        : `/api/media/videos/${g.videoFileName}`;
+      const primaryUrl = resolveWithCdn(localVideoPath, cdnBaseUrl) || localVideoPath;
+      const fallbackUrl =
+        primaryUrl !== localVideoPath
+          ? localVideoPath
+          : hasMergedFile && hasUploadFile
+            ? `/api/media/videos/${g.videoFileName}`
+            : undefined;
 
       return {
         ...g,
         sourceType: 'local',
         externalVideoUrl: null,
-        videoUrl: `/api/stream/${g.id}?st=${signStreamToken(g.id)}`,
-        fallbackVideoUrl: undefined,
-        mergedFilePath: g.merged ? `/api/stream/${g.id}` : null,
+        videoUrl: primaryUrl,
+        fallbackVideoUrl: fallbackUrl,
+        mergedFilePath: g.merged ? `/gifts/${g.id}.mp4` : null,
         thumbnailUrl: resolveWithCdn(localThumbUrl, cdnBaseUrl) || localThumbUrl,
         videoAvailable: available,
       };
@@ -792,11 +790,12 @@ function mergeGiftRecord(
     }
     let mergedThumbnailUrl: string | null = gift.thumbnailUrl || null;
     const dstThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
-    if (fs.existsSync(dstThumbPath)) {
+    if (getPackedThumbBuffer(gift.id) || fs.existsSync(dstThumbPath)) {
       mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
     } else if (gift.thumbnailFileName) {
       const srcThumbPath = findExistingFile([THUMBNAILS_DIR, DIST_THUMBS_DIR], gift.thumbnailFileName);
       if (srcThumbPath) {
+        fs.mkdirSync(MERGED_THUMBS_DIR, {recursive: true});
         fs.copyFileSync(srcThumbPath, dstThumbPath);
         mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
       }
@@ -841,6 +840,7 @@ function mergeGiftRecord(
   }
 
   if (sourcePath !== targetPath) {
+    fs.mkdirSync(MERGED_GIFTS_DIR, {recursive: true});
     fs.copyFileSync(sourcePath, targetPath);
   }
   // Eliminate duplicate copy in storage/uploads once merged into public/gifts
@@ -861,7 +861,7 @@ function mergeGiftRecord(
 
   let mergedThumbnailUrl: string | null = null;
   const dstThumbPath = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
-  if (fs.existsSync(dstThumbPath)) {
+  if (getPackedThumbBuffer(gift.id) || fs.existsSync(dstThumbPath)) {
     mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
   } else if (gift.thumbnailFileName) {
     const srcThumbPath = findExistingFile(
@@ -869,6 +869,7 @@ function mergeGiftRecord(
       gift.thumbnailFileName,
     );
     if (srcThumbPath) {
+      fs.mkdirSync(MERGED_THUMBS_DIR, {recursive: true});
       fs.copyFileSync(srcThumbPath, dstThumbPath);
       mergedThumbnailUrl = `/thumbnails/${gift.id}.jpg`;
     }
@@ -926,35 +927,28 @@ async function startServer() {
   app.use(express.json({limit: '10mb'}));
 
   const upload = multer({
-    dest: TMP_UPLOAD_DIR,
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => {
+        fs.mkdirSync(TMP_UPLOAD_DIR, {recursive: true});
+        cb(null, TMP_UPLOAD_DIR);
+      },
+    }),
     limits: {
       fileSize: 150 * 1024 * 1024,
       files: 2,
     },
   });
 
-  // Protected video stream proxy (signed token + blocks direct document navigation so source links stay hidden)
-  app.get('/api/stream/:id', async (req, res) => {
+  // Legacy /api/stream/:id fallback redirect to direct media URL
+  app.get('/api/stream/:id', (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
       res.status(400).json({error: 'معرّف الهدية غير صالح'});
       return;
     }
 
-    if (isDirectDocumentRequest(req)) {
-      res.status(403).json({error: 'الوصول المباشر إلى ملفات الفيديو غير مسموح'});
-      return;
-    }
-
-    if (!verifyStreamToken(id, req.query.st)) {
-      res.status(403).json({error: 'رمز البث غير صالح أو منتهي الصلاحية'});
-      return;
-    }
-
     const localFile = findValidGiftVideo(id);
     if (localFile) {
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('Content-Disposition', 'inline');
       streamVideoFile(req, res, localFile);
       return;
     }
@@ -976,63 +970,11 @@ async function startServer() {
       return;
     }
 
-    const controller = new AbortController();
-    req.on('close', () => controller.abort());
-
-    try {
-      const upstreamHeaders: Record<string, string> = {};
-      if (typeof req.headers.range === 'string') {
-        upstreamHeaders.Range = req.headers.range;
-      }
-
-      const upstream = await fetch(candidateUrl, {
-        headers: upstreamHeaders,
-        signal: controller.signal,
-      });
-
-      if (!upstream.ok && upstream.status !== 206) {
-        if (!res.headersSent) {
-          res.status(upstream.status === 404 ? 404 : 502).json({error: 'تعذر جلب ملف الفيديو'});
-        }
-        return;
-      }
-
-      res.status(upstream.status);
-      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
-      res.setHeader('Accept-Ranges', 'bytes');
-      res.setHeader('Cache-Control', 'private, no-store');
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-
-      const contentLength = upstream.headers.get('content-length');
-      if (contentLength) res.setHeader('Content-Length', contentLength);
-      const contentRange = upstream.headers.get('content-range');
-      if (contentRange) res.setHeader('Content-Range', contentRange);
-
-      if (!upstream.body) {
-        res.end();
-        return;
-      }
-
-      const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
-      nodeStream.on('error', () => {
-        if (!res.headersSent) res.status(502).end();
-        else res.end();
-      });
-      nodeStream.pipe(res);
-    } catch {
-      if (!controller.signal.aborted && !res.headersSent) {
-        res.status(502).json({error: 'تعذر بث ملف الفيديو'});
-      }
-    }
+    res.redirect(302, candidateUrl);
   });
 
-  // Serve merged gifts with Range support; block direct browser navigation
+  // Serve merged gifts with Range support
   app.get('/gifts/:filename', (req, res) => {
-    if (isDirectDocumentRequest(req)) {
-      res.status(403).json({error: 'الوصول المباشر إلى ملفات الموقع غير مسموح'});
-      return;
-    }
     const {filename} = req.params;
     if (!SAFE_MEDIA_REGEX.test(filename) || !filename.endsWith('.mp4')) {
       res.status(400).json({error: 'اسم ملف الفيديو غير صالح'});
@@ -1040,7 +982,7 @@ async function startServer() {
     }
 
     const filePath = findExistingFile(
-      [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, SRC_ASSETS_GIFTS_DIR, UPLOADS_DIR],
+      [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, UPLOADS_DIR],
       filename,
     );
     if (!filePath) {
@@ -1055,7 +997,7 @@ async function startServer() {
     res.status(404).json({error: 'ملف الفيديو غير موجود'});
   });
 
-  // Serve thumbnails with fallback across public/thumbnails, dist/thumbnails, and storage/thumbnails.
+  // Serve thumbnails from disk (new uploads) or from packed JPEG cache (public/thumbs/pack-*.json)
   app.get('/thumbnails/:filename', (req, res) => {
     const {filename} = req.params;
     if (!SAFE_MEDIA_REGEX.test(filename) || filename.endsWith('.mp4')) {
@@ -1064,16 +1006,24 @@ async function startServer() {
     }
 
     const filePath = findExistingFile(
-      [MERGED_THUMBS_DIR, DIST_THUMBS_DIR, SRC_ASSETS_THUMBS_DIR, THUMBNAILS_DIR],
+      [MERGED_THUMBS_DIR, DIST_THUMBS_DIR, THUMBNAILS_DIR],
       filename,
     );
-    if (!filePath) {
-      res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
+    if (filePath) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(filePath);
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-    res.sendFile(filePath);
+    const packedBuf = getPackedThumbBuffer(filename);
+    if (packedBuf) {
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(packedBuf);
+      return;
+    }
+
+    res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
   });
 
   app.use('/thumbnails', (_req, res) => {
@@ -1086,12 +1036,8 @@ async function startServer() {
     res.json(manifest);
   });
 
-  // Stream uploaded original video with full HTTP Range support; block direct browser navigation
+  // Stream uploaded original video with full HTTP Range support
   app.get('/api/media/videos/:filename', (req, res) => {
-    if (isDirectDocumentRequest(req)) {
-      res.status(403).json({error: 'الوصول المباشر إلى ملفات الموقع غير مسموح'});
-      return;
-    }
     const {filename} = req.params;
     if (!SAFE_MEDIA_REGEX.test(filename) || !filename.endsWith('.mp4')) {
       res.status(400).json({error: 'اسم ملف الفيديو غير صالح'});
@@ -1122,26 +1068,51 @@ async function startServer() {
       [THUMBNAILS_DIR, MERGED_THUMBS_DIR, DIST_THUMBS_DIR],
       filename,
     );
-    if (!filePath) {
-      res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
+    if (filePath) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(filePath);
       return;
     }
 
-    res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
-    res.sendFile(filePath);
+    const packedBuf = getPackedThumbBuffer(filename);
+    if (packedBuf) {
+      res.setHeader('Content-Type', 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(packedBuf);
+      return;
+    }
+
+    res.status(404).json({error: 'الصورة المصغرة غير موجودة'});
   });
 
-  // GET full library (works in both Dev & Published, sets isDevMode accurately)
+  // GET full library (gzip-compressed when supported, sets isDevMode accurately)
   app.get('/api/library', (req, res) => {
     const isDev = isDevEnvironment(req);
-    res.json(buildLibraryResponse(isDev));
+    const payload = buildLibraryResponse(isDev);
+    const json = JSON.stringify(payload);
+    if (String(req.headers['accept-encoding'] || '').includes('gzip') && json.length > 1024) {
+      zlib.gzip(json, (err, compressed) => {
+        if (err) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          res.send(json);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.send(compressed);
+      });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.send(json);
   });
 
   // DEV-ONLY ROUTES BELOW
   app.get('/api/manifest', requireDevMode, (_req, res) => {
     res.json({
       filePath: 'public/gifts-manifest.json',
-      codePath: 'src/data/gifts.json',
+      codePath: 'src/data/embeddedGifts.ts',
       giftsDir: 'public/gifts/',
       entries: readManifest(),
     });
@@ -1217,6 +1188,7 @@ async function startServer() {
         const shouldOptimize = req.body?.optimize !== 'false';
 
         const videoFileName = `${id}.mp4`;
+        fs.mkdirSync(UPLOADS_DIR, {recursive: true});
         const destVideoPath = resolveSafePath(UPLOADS_DIR, videoFileName);
 
         let finalSize = videoFile.size;
@@ -1250,6 +1222,7 @@ async function startServer() {
         if (thumbFile) {
           if (isValidImageFile(thumbFile.path)) {
             thumbnailFileName = `${id}.jpg`;
+            fs.mkdirSync(THUMBNAILS_DIR, {recursive: true});
             const destThumbPath = resolveSafePath(THUMBNAILS_DIR, thumbnailFileName);
             fs.copyFileSync(thumbFile.path, destThumbPath);
             await compressThumbnailJpeg(destThumbPath);
@@ -1258,6 +1231,7 @@ async function startServer() {
         }
 
         if (!thumbnailFileName) {
+          fs.mkdirSync(THUMBNAILS_DIR, {recursive: true});
           const generatedThumbPath = resolveSafePath(THUMBNAILS_DIR, `${id}.jpg`);
           const ok = await extractThumbnailWithFfmpeg(destVideoPath, generatedThumbPath, duration);
           if (ok) {
@@ -1356,10 +1330,10 @@ async function startServer() {
         const videoFileName = `${gift.id}.mp4`;
         const destMergedPath = resolveSafePath(MERGED_GIFTS_DIR, videoFileName);
 
+        fs.mkdirSync(MERGED_GIFTS_DIR, {recursive: true});
         fs.copyFileSync(videoFile.path, destMergedPath);
         safeUnlink(videoFile.path);
         safeUnlink(resolveSafePath(UPLOADS_DIR, videoFileName));
-        safeUnlink(resolveSafePath(SRC_ASSETS_GIFTS_DIR, videoFileName));
 
         const parsedDuration = Number(req.body?.duration);
         if (Number.isFinite(parsedDuration) && parsedDuration > 0 && parsedDuration < 36000) {
@@ -1379,9 +1353,9 @@ async function startServer() {
         saveLibrary(lib);
 
         const manifest = readManifest();
-        const publicThumbExists = Boolean(
-          findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${gift.id}.jpg`),
-        );
+        const publicThumbExists =
+          Boolean(getPackedThumbBuffer(gift.id)) ||
+          Boolean(findExistingFile([MERGED_THUMBS_DIR, DIST_THUMBS_DIR], `${gift.id}.jpg`));
         const entryIdx = manifest.findIndex((m) => m.id === gift.id);
         const entry: MergedGiftEntry = {
           id: gift.id,
@@ -1488,8 +1462,6 @@ async function startServer() {
       }
       safeUnlink(resolveSafePath(MERGED_GIFTS_DIR, `${removed.id}.mp4`));
       safeUnlink(resolveSafePath(MERGED_THUMBS_DIR, `${removed.id}.jpg`));
-      safeUnlink(resolveSafePath(SRC_ASSETS_GIFTS_DIR, `${removed.id}.mp4`));
-      safeUnlink(resolveSafePath(SRC_ASSETS_THUMBS_DIR, `${removed.id}.jpg`));
       safeUnlink(resolveSafePath(DIST_GIFTS_DIR, `${removed.id}.mp4`));
       safeUnlink(resolveSafePath(DIST_THUMBS_DIR, `${removed.id}.jpg`));
     } catch {
@@ -1521,8 +1493,6 @@ async function startServer() {
     clearDirectoryFiles(THUMBNAILS_DIR);
     clearDirectoryFiles(MERGED_GIFTS_DIR);
     clearDirectoryFiles(MERGED_THUMBS_DIR);
-    clearDirectoryFiles(SRC_ASSETS_GIFTS_DIR);
-    clearDirectoryFiles(SRC_ASSETS_THUMBS_DIR);
     clearDirectoryFiles(DIST_GIFTS_DIR);
     clearDirectoryFiles(DIST_THUMBS_DIR);
 
@@ -1605,17 +1575,21 @@ async function startServer() {
       const mergedVideo = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
       const uploadVideo = resolveSafePath(UPLOADS_DIR, `${gift.id}.mp4`);
       if (fs.existsSync(mergedVideo)) {
-        if (!fs.existsSync(uploadVideo)) fs.copyFileSync(mergedVideo, uploadVideo);
+        if (!fs.existsSync(uploadVideo)) {
+          fs.mkdirSync(UPLOADS_DIR, {recursive: true});
+          fs.copyFileSync(mergedVideo, uploadVideo);
+        }
         safeUnlink(mergedVideo);
       }
       const mergedThumb = resolveSafePath(MERGED_THUMBS_DIR, `${gift.id}.jpg`);
       const uploadThumb = resolveSafePath(THUMBNAILS_DIR, `${gift.id}.jpg`);
       if (fs.existsSync(mergedThumb)) {
-        if (!fs.existsSync(uploadThumb)) fs.copyFileSync(mergedThumb, uploadThumb);
+        if (!fs.existsSync(uploadThumb)) {
+          fs.mkdirSync(THUMBNAILS_DIR, {recursive: true});
+          fs.copyFileSync(mergedThumb, uploadThumb);
+        }
         safeUnlink(mergedThumb);
       }
-      safeUnlink(resolveSafePath(SRC_ASSETS_GIFTS_DIR, `${gift.id}.mp4`));
-      safeUnlink(resolveSafePath(SRC_ASSETS_THUMBS_DIR, `${gift.id}.jpg`));
     } catch {
       // Ignore
     }
@@ -1740,6 +1714,7 @@ async function startServer() {
 
     if (!thumbnailUrl) {
       const thumbDir = params.autoMerge ? MERGED_THUMBS_DIR : THUMBNAILS_DIR;
+      fs.mkdirSync(thumbDir, {recursive: true});
       const thumbDest = resolveSafePath(thumbDir, `${params.id}.jpg`);
       const ok = await extractThumbnailWithFfmpeg(parsedUrl.toString(), thumbDest, duration);
       if (ok) {
@@ -1973,6 +1948,7 @@ async function startServer() {
         continue;
       }
 
+      fs.mkdirSync(TMP_UPLOAD_DIR, {recursive: true});
       const tmpOut = resolveSafePath(TMP_UPLOAD_DIR, `${gift.id}.opt.${Date.now()}.mp4`);
       try {
         const result = await optimizeMp4WithQualityGuard(srcPath, tmpOut, {compactMode: true});
@@ -1980,9 +1956,11 @@ async function startServer() {
         const mergedDest = resolveSafePath(MERGED_GIFTS_DIR, `${gift.id}.mp4`);
 
         if (gift.merged) {
+          fs.mkdirSync(MERGED_GIFTS_DIR, {recursive: true});
           fs.copyFileSync(tmpOut, mergedDest);
           safeUnlink(uploadDest);
         } else {
+          fs.mkdirSync(UPLOADS_DIR, {recursive: true});
           fs.copyFileSync(tmpOut, uploadDest);
         }
         safeUnlink(tmpOut);
@@ -2067,6 +2045,7 @@ async function startServer() {
       // 2) Compact 540p SSIM-guarded video pass if not already at compact height <= 540
       const activeVideo = findValidGiftVideo(gift.id, gift.videoFileName);
       if (activeVideo && (!gift.height || gift.height > 540)) {
+        fs.mkdirSync(TMP_UPLOAD_DIR, {recursive: true});
         const tmpOut = resolveSafePath(TMP_UPLOAD_DIR, `${gift.id}.cmp.${Date.now()}.mp4`);
         try {
           const result = await optimizeMp4WithQualityGuard(activeVideo, tmpOut, {
@@ -2116,10 +2095,8 @@ async function startServer() {
       }
     }
 
-    // 4) Clean temp & unused screenshot leftovers
+    // 4) Clean temp leftovers
     clearDirectoryFiles(TMP_UPLOAD_DIR);
-    clearDirectoryFiles(SRC_ASSETS_GIFTS_DIR);
-    clearDirectoryFiles(SRC_ASSETS_THUMBS_DIR);
 
     saveLibrary(lib);
     writeManifest(manifest);
@@ -2423,7 +2400,8 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(ROOT_DIR, 'dist');
-    app.use(express.static(distDir));
+    app.use('/assets', express.static(path.resolve(distDir, 'assets'), {maxAge: '365d', immutable: true}));
+    app.use(express.static(distDir, {maxAge: '1h'}));
     app.use('/assets', (_req, res) => {
       res.status(404).json({error: 'الملف غير موجود'});
     });

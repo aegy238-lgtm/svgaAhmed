@@ -14,9 +14,10 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {copyToClipboard, formatBytes, getGiftThumbnailSrc} from '../utils/media';
+import {copyToClipboard, formatBytes} from '../utils/media';
 
 interface PhoneLightboxModalProps {
   gifts: Gift[];
@@ -59,6 +60,8 @@ export function PhoneLightboxModal({
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
       ? gifts[currentIndex]
       : null;
+
+  const giftThumb = useGiftThumbnail(gift);
 
   const {
     activeSrc,
@@ -204,12 +207,13 @@ export function PhoneLightboxModal({
             >
               {isRecovering ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
-                  {gift.thumbnailUrl && (
+                  {gift.thumbnailUrl && !giftThumb.failed && giftThumb.src && (
                     <img
-                      src={getGiftThumbnailSrc(gift)}
+                      src={giftThumb.src}
                       alt={gift.name}
                       draggable={false}
                       onContextMenu={(e) => e.preventDefault()}
+                      onError={giftThumb.handleError}
                       className="absolute inset-0 w-full h-full object-cover opacity-50 select-none pointer-events-none"
                     />
                   )}
@@ -222,12 +226,13 @@ export function PhoneLightboxModal({
                 </div>
               ) : videoUnavailable || !activeSrc ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
-                  {gift.thumbnailUrl && (
+                  {gift.thumbnailUrl && !giftThumb.failed && giftThumb.src && (
                     <img
-                      src={getGiftThumbnailSrc(gift)}
+                      src={giftThumb.src}
                       alt={gift.name}
                       draggable={false}
                       onContextMenu={(e) => e.preventDefault()}
+                      onError={giftThumb.handleError}
                       className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px] select-none pointer-events-none"
                     />
                   )}
@@ -265,7 +270,7 @@ export function PhoneLightboxModal({
                   ref={videoRef}
                   key={`${gift.id}-${activeSrc}`}
                   src={activeSrc}
-                  poster={getGiftThumbnailSrc(gift) || undefined}
+                  poster={giftThumb.src || undefined}
                   autoPlay
                   loop
                   muted={isMuted}
