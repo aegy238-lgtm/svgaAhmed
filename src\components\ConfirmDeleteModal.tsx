@@ -56,8 +56,10 @@ export function ConfirmDeleteModal({
             )؟
           </p>
           <p className="text-xs text-slate-400 leading-relaxed">
-            سيتم حذف ملف الفيديو والصورة المصغرة نهائياً
-            {gift.merged ? '، بالإضافة إلى إزالتها من مجلد الكود /gifts/ وملف JSON الرئيسي.' : '.'}
+            {gift.sourceType === 'external'
+              ? 'سيتم إزالة رابط الهدية وبياناتها من المكتبة'
+              : 'سيتم حذف ملف الفيديو نهائياً'}
+            {gift.merged ? '، بالإضافة إلى إزالتها من سجل الكود وملف JSON الرئيسي.' : '.'}
           </p>
         </div>
 

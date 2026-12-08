@@ -19,6 +19,7 @@ export interface Gift {
   savedPercent?: number;
   ssim?: number;
   duration: number;
+  coverTime?: number;
   width?: number;
   height?: number;
   featured?: boolean;
@@ -44,6 +45,7 @@ export interface MergedGiftEntry {
   format: 'mp4';
   file: string;
   thumbnail?: string | null;
+  coverTime?: number;
   categoryId?: string;
   size?: number;
   originalSize?: number;

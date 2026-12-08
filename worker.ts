@@ -39,7 +39,6 @@ function buildWorkerLibraryPayload() {
       const mergedAt = entry.mergedAt || '';
       const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
       const localVideoPath = entry.file || `/gifts/${entry.id}.mp4`;
-      const localThumbPath = entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
 
       return {
         id: entry.id,
@@ -51,16 +50,17 @@ function buildWorkerLibraryPayload() {
         optimized: Boolean(entry.optimized),
         savedPercent: entry.savedPercent || 0,
         duration: entry.duration || 0,
+        coverTime: entry.coverTime,
         width: entry.width,
         height: entry.height,
         featured: Boolean(entry.featured),
         sourceType: isExternal ? ('external' as const) : ('local' as const),
         externalVideoUrl: isExternal ? entry.file : null,
         videoFileName: `${entry.id}.mp4`,
-        thumbnailFileName: localThumbPath ? `${entry.id}.jpg` : null,
+        thumbnailFileName: null,
         videoUrl: isExternal ? entry.file : resolveCdnUrl(localVideoPath, cdnBaseUrl),
         fallbackVideoUrl: isExternal ? undefined : localVideoPath,
-        thumbnailUrl: resolveCdnUrl(localThumbPath, cdnBaseUrl) || localThumbPath,
+        thumbnailUrl: null,
         createdAt: mergedAt,
         updatedAt: mergedAt,
         merged: true,
@@ -104,8 +104,6 @@ function withStaticHeaders(response: Response, pathname: string): Response {
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (pathname.startsWith('/gifts/')) {
     headers.set('Cache-Control', 'public, max-age=604800');
-  } else if (pathname.startsWith('/thumbnails/')) {
-    headers.set('Cache-Control', 'public, max-age=2592000');
   } else if (pathname === '/' || pathname.endsWith('.html')) {
     headers.set('Cache-Control', 'no-cache');
   }

@@ -56,7 +56,7 @@ interface DevDashboardProps {
   onMergeAll: () => void;
   onInlineUpdateGift: (
     id: string,
-    payload: {name?: string; categoryId?: string; featured?: boolean},
+    payload: {name?: string; categoryId?: string; featured?: boolean; coverTime?: number | null},
   ) => Promise<void>;
   onDeleteGift: (gift: Gift) => void;
   onPreviewGift: (gift: Gift) => void;
@@ -131,6 +131,7 @@ export function DevDashboard({
     'gifts' | 'categories' | 'links' | 'folders' | 'manifest'
   >(initialTab);
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
+  const [editingCoverTimes, setEditingCoverTimes] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
   const [copiedManifest, setCopiedManifest] = useState(false);
   const [isOptimizingAll, setIsOptimizingAll] = useState(false);
@@ -317,6 +318,38 @@ export function DevDashboard({
     });
   };
 
+  const handleCoverTimeCommit = async (gift: Gift) => {
+    const draft = editingCoverTimes[gift.id];
+    if (draft === undefined) return;
+    const clearDraft = () => {
+      setEditingCoverTimes((prev) => {
+        const next = {...prev};
+        delete next[gift.id];
+        return next;
+      });
+    };
+    const trimmed = draft.trim();
+    if (!trimmed) {
+      if (gift.coverTime !== undefined) {
+        await onInlineUpdateGift(gift.id, {coverTime: null});
+      }
+      clearDraft();
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || parsed < 0 || parsed >= 36000) {
+      clearDraft();
+      return;
+    }
+    const nextVal = parsed === 0 ? null : Number(parsed.toFixed(2));
+    if ((gift.coverTime ?? null) === nextVal) {
+      clearDraft();
+      return;
+    }
+    await onInlineUpdateGift(gift.id, {coverTime: nextVal});
+    clearDraft();
+  };
+
   const handleCreateCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCatAr.trim() || catBusy) return;
@@ -449,12 +482,8 @@ export function DevDashboard({
               categoryId: g.categoryId,
               size: g.size,
               duration: g.duration,
+              coverTime: g.coverTime ?? null,
               videoUrl: resolveGiftFullLink(g),
-              thumbnailUrl: g.thumbnailUrl
-                ? /^https?:\/\//i.test(g.thumbnailUrl)
-                  ? g.thumbnailUrl
-                  : `${window.location.origin}${g.thumbnailUrl}`
-                : null,
             })),
             null,
             2,
@@ -519,8 +548,8 @@ export function DevDashboard({
               </p>
               <p className="text-amber-200/80 leading-relaxed">
                 {isAr
-                  ? 'البيانات والصور المصغرة موجودة، لكن ملفات الفيديو في public/gifts غير موجودة (تحدث عند نسخ المشروع أو نقله دون ملفات MP4). اختر ملفات MP4 لاستعادتها تلقائياً حسب GIFT_XXXXXX.'
-                  : 'Metadata and thumbnails are present, but MP4 files in public/gifts are missing. Select your MP4 files to auto-match by GIFT_XXXXXX ID and merge them.'}
+                  ? 'بيانات الهدايا موجودة، لكن ملفات الفيديو في public/gifts غير موجودة (تحدث عند نسخ المشروع أو نقله دون ملفات MP4). اختر ملفات MP4 لاستعادتها تلقائياً حسب GIFT_XXXXXX.'
+                  : 'Gift metadata is present, but MP4 files in public/gifts are missing. Select your MP4 files to auto-match by GIFT_XXXXXX ID and merge them.'}
               </p>
             </div>
           </div>
@@ -829,6 +858,9 @@ export function DevDashboard({
                       {isAr ? 'المدة' : 'Duration'}
                     </th>
                     <th className="py-3 px-4 whitespace-nowrap text-start">
+                      {isAr ? 'ثانية الغلاف' : 'Cover (s)'}
+                    </th>
+                    <th className="py-3 px-4 whitespace-nowrap text-start">
                       {isAr ? 'الكود' : 'Code'}
                     </th>
                     <th className="py-3 px-4 whitespace-nowrap text-end">
@@ -841,6 +873,12 @@ export function DevDashboard({
                     const isMerging = mergingIds.has(gift.id);
                     const nameValue =
                       editingNames[gift.id] !== undefined ? editingNames[gift.id] : gift.name;
+                    const coverValue =
+                      editingCoverTimes[gift.id] !== undefined
+                        ? editingCoverTimes[gift.id]
+                        : gift.coverTime !== undefined && gift.coverTime > 0
+                          ? String(gift.coverTime)
+                          : '';
 
                     return (
                       <tr key={gift.id} className="hover:bg-white/[0.025] h-12">
@@ -913,6 +951,32 @@ export function DevDashboard({
                         </td>
                         <td className="py-2 px-4 font-code text-slate-300 tabular-nums whitespace-nowrap">
                           {formatDuration(gift.duration)}
+                        </td>
+                        <td className="py-2 px-4 whitespace-nowrap">
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            dir="ltr"
+                            value={coverValue}
+                            placeholder={isAr ? 'تلقائي' : 'Auto'}
+                            onChange={(e) =>
+                              setEditingCoverTimes((prev) => ({
+                                ...prev,
+                                [gift.id]: e.target.value,
+                              }))
+                            }
+                            onBlur={() => handleCoverTimeCommit(gift)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                            }}
+                            title={
+                              isAr
+                                ? 'الثانية التي يقف عليها الفيديو كواجهة (اتركه فارغاً للتلقائي)'
+                                : 'Video frame timestamp in seconds (blank = auto)'
+                            }
+                            className="w-20 h-7 px-2 rounded-md bg-[#05080F] border border-white/[0.08] focus:border-[#2DD4BF]/50 text-[11px] font-code text-slate-200 placeholder-slate-500 focus:outline-none"
+                          />
                         </td>
                         <td className="py-2 px-4 whitespace-nowrap">
                           {gift.videoAvailable === false ? (
@@ -1160,14 +1224,14 @@ export function DevDashboard({
                 <Sparkles className="w-4 h-4 text-emerald-400" />
                 <span>
                   {isAr
-                    ? 'ضغط المشروع برمجياً (إزالة التكرار + ضغط 540p + الصور المصغرة)'
-                    : 'Programmatic Project Compression (Dedup + 540p + Thumbnails)'}
+                    ? 'ضغط المشروع برمجياً (إزالة التكرار + ضغط 540p + تنظيف البقايا)'
+                    : 'Programmatic Project Compression (Dedup + 540p + Cleanup)'}
                 </span>
               </h3>
               <p className="text-xs text-slate-400 mt-1">
                 {isAr
-                  ? 'يحذف أي نسخ مكررة بين storage و public ويضغط الفيديوهات والصور المصغرة بأقل حجم ممكن مع الحفاظ على دقة العرض.'
-                  : 'Deduplicates storage vs public folders and shrinks all MP4s & JPEG thumbnails while keeping crisp phone playback.'}
+                  ? 'يحذف أي نسخ أو صور زائدة ويضغط الفيديوهات المحلية بأقل حجم ممكن مع الاعتماد على الفيديو نفسه كواجهة.'
+                  : 'Deduplicates storage vs public folders, shrinks local MP4s, and keeps zero stored thumbnail images.'}
               </p>
             </div>
             <button
@@ -1202,7 +1266,7 @@ export function DevDashboard({
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">
                   {isAr
                     ? 'إذا رفعت مجلد gifts على Cloudflare R2 أو BunnyCDN أو أي سيرفر، ضع الرابط الأساسي هنا ليتم تشغيل كل الهدايا عبر الروابط تلقائياً مع بقاء /gifts/ كنسخة احتياطية.'
-                    : 'Point all /gifts/*.mp4 and /thumbnails/*.jpg assets to an external CDN origin (e.g. Cloudflare R2 / BunnyCDN) with automatic local fallback.'}
+                    : 'Point all /gifts/*.mp4 assets to an external CDN origin (e.g. Cloudflare R2 / BunnyCDN) with automatic local fallback.'}
                 </p>
               </div>
             </div>
@@ -1641,8 +1705,8 @@ export function DevDashboard({
               <ul className="text-xs text-slate-400 space-y-1.5 list-disc list-inside leading-relaxed">
                 <li>
                   {isAr
-                    ? 'جميع ملفات الفيديو MP4 والصور المصغرة (Thumbnails)'
-                    : 'All MP4 videos and thumbnail files'}
+                    ? 'جميع ملفات الفيديو MP4 وروابط الهدايا المحفوظة'
+                    : 'All MP4 video files and saved gift URLs'}
                 </li>
                 <li>
                   {isAr

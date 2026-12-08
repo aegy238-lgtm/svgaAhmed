@@ -34,8 +34,6 @@ function buildBakedFallbackLibrary(): LibraryData {
       const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
       const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
       const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
-      // Thumbnails disabled (size optimization): use video frame via #t= instead of image files.
-      const thumbnailUrl = null;
 
       return {
         id: entry.id,
@@ -47,6 +45,7 @@ function buildBakedFallbackLibrary(): LibraryData {
         optimized: Boolean(entry.optimized),
         savedPercent: entry.savedPercent || 0,
         duration: entry.duration || 0,
+        coverTime: entry.coverTime,
         width: entry.width,
         height: entry.height,
         featured: Boolean(entry.featured),
@@ -56,7 +55,7 @@ function buildBakedFallbackLibrary(): LibraryData {
         thumbnailFileName: null,
         videoUrl,
         fallbackVideoUrl,
-        thumbnailUrl,
+        thumbnailUrl: null,
         createdAt: entry.mergedAt || new Date().toISOString(),
         updatedAt: entry.mergedAt || new Date().toISOString(),
         merged: true,
@@ -140,7 +139,8 @@ export async function fetchLibrary(): Promise<LibraryData> {
             ...gift,
             videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
             fallbackVideoUrl: gift.fallbackVideoUrl,
-            thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
+            thumbnailUrl: null,
+            coverTime: gift.coverTime ?? embedded.coverTime,
             videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
           };
         }
@@ -148,6 +148,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
         return {
           ...gift,
           fallbackVideoUrl: gift.fallbackVideoUrl,
+          thumbnailUrl: null,
         };
       });
     }
@@ -167,20 +168,20 @@ export async function uploadGiftFile(params: {
   name: string;
   categoryId: string;
   duration: number;
+  coverTime?: number;
   width?: number;
   height?: number;
   featured?: boolean;
   optimize?: boolean;
-  thumbnailBlob?: Blob | null;
 }): Promise<{message: string; gift: Gift}> {
   const formData = new FormData();
   formData.append('video', params.file, params.file.name);
-  if (params.thumbnailBlob) {
-    formData.append('thumbnail', params.thumbnailBlob, 'thumb.jpg');
-  }
   formData.append('name', params.name);
   formData.append('categoryId', params.categoryId);
   formData.append('duration', String(params.duration || 0));
+  if (params.coverTime !== undefined && params.coverTime > 0) {
+    formData.append('coverTime', String(params.coverTime));
+  }
   if (params.featured) formData.append('featured', 'true');
   if (params.optimize === false) formData.append('optimize', 'false');
   if (params.width) formData.append('width', String(params.width));
@@ -195,10 +196,10 @@ export async function uploadGiftFile(params: {
 
 export async function createGiftFromUrl(params: {
   videoUrl: string;
-  thumbnailUrl?: string;
   name: string;
   categoryId: string;
   duration?: number;
+  coverTime?: number;
   size?: number;
   width?: number;
   height?: number;
@@ -216,9 +217,9 @@ export async function createGiftFromUrl(params: {
 export async function createGiftsFromUrlsBatch(
   items: Array<{
     videoUrl: string;
-    thumbnailUrl?: string;
     name?: string;
     categoryId: string;
+    coverTime?: number;
     featured?: boolean;
     autoMerge?: boolean;
   }>,
@@ -293,7 +294,7 @@ export async function relinkGiftVideo(params: {
 
 export async function updateGift(
   id: string,
-  payload: {name?: string; categoryId?: string; featured?: boolean},
+  payload: {name?: string; categoryId?: string; featured?: boolean; coverTime?: number | null},
 ): Promise<{message: string; gift: Gift}> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
