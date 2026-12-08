@@ -127,6 +127,17 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\/api\/stream\/GIFT_\d{6,}$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ahmed-gifts-videos-v1',
+                rangeRequests: true,
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

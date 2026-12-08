@@ -24,7 +24,7 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
-import {cacheGiftVideoInBackground} from '../utils/phoneCache';
+import {cacheGiftVideoInBackground, getPreferredPlayUrl} from '../utils/phoneCache';
 import {setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
@@ -125,7 +125,7 @@ export function PhoneLightboxModal({
     );
     setIsVideoReady(alreadyBuffered);
     setUrgentPlaybackLock(!alreadyBuffered);
-    warmVideoUrl(gift.videoUrl);
+    warmVideoUrl(getPreferredPlayUrl(gift));
     return () => {
       setUrgentPlaybackLock(false);
     };
@@ -133,14 +133,20 @@ export function PhoneLightboxModal({
 
   useEffect(() => {
     if (!gift || currentIndex === null || !isVideoReady) return;
-    const next1 = gifts[currentIndex + 1]?.videoUrl;
-    const prev1 = gifts[currentIndex - 1]?.videoUrl;
-    const next2 = gifts[currentIndex + 2]?.videoUrl;
-    const next3 = gifts[currentIndex + 3]?.videoUrl;
-    if (next1) warmVideoUrl(next1);
-    if (prev1) warmVideoUrl(prev1);
-    if (next2) warmVideoUrl(next2);
-    if (next3) warmVideoUrl(next3);
+    const next1 = gifts[currentIndex + 1];
+    const prev1 = gifts[currentIndex - 1];
+    const next2 = gifts[currentIndex + 2];
+    const next3 = gifts[currentIndex + 3];
+    if (next1) {
+      warmVideoUrl(getPreferredPlayUrl(next1));
+      void cacheGiftVideoInBackground(next1);
+    }
+    if (prev1) {
+      warmVideoUrl(getPreferredPlayUrl(prev1));
+      void cacheGiftVideoInBackground(prev1);
+    }
+    if (next2) warmVideoUrl(getPreferredPlayUrl(next2));
+    if (next3) warmVideoUrl(getPreferredPlayUrl(next3));
   }, [gift?.id, currentIndex, gifts, isVideoReady]);
 
   useEffect(() => {

@@ -545,7 +545,9 @@ function cleanupGiftAssets(giftId: string, videoFileName?: string) {
 function streamVideoFile(_req: express.Request, res: express.Response, filePath: string) {
   res.setHeader('Content-Type', 'video/mp4');
   res.setHeader('Accept-Ranges', 'bytes');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.setHeader('X-Content-Type-Options', 'nosniff');
 
   res.sendFile(filePath, (err) => {
@@ -931,18 +933,21 @@ async function startServer() {
     },
   });
 
-  // Legacy /api/stream/:id fallback redirect to direct media URL
-  app.get('/api/stream/:id', (req, res) => {
-    const {id} = req.params;
-    if (!GIFT_ID_REGEX.test(id)) {
-      res.status(400).json({error: 'معرّف الهدية غير صالح'});
-      return;
+  const STREAM_URL_CACHE = new Map<string, {url: string; cachedAt: number}>();
+  const STREAM_HEAD_CHUNK_BYTES = 262144; // 256 KB head cache per gift for instant start & covers
+  const STREAM_HEAD_CACHE = new Map<string, {totalSize: number; chunk: Buffer}>();
+  const MAX_HEAD_CACHE_ENTRIES = 120;
+
+  function resolveGiftExternalStreamUrl(id: string): string | null {
+    const cached = STREAM_URL_CACHE.get(id);
+    if (cached && Date.now() - cached.cachedAt < 30000) {
+      return cached.url;
     }
 
-    const localFile = findValidGiftVideo(id);
-    if (localFile) {
-      streamVideoFile(req, res, localFile);
-      return;
+    const baked = getBakedManifestFallback().find((m) => m.id === id);
+    if (baked?.file && /^https?:\/\//i.test(baked.file)) {
+      STREAM_URL_CACHE.set(id, {url: baked.file, cachedAt: Date.now()});
+      return baked.file;
     }
 
     const lib = readLibrary();
@@ -957,12 +962,177 @@ async function startServer() {
       (gift?.videoUrl && /^https?:\/\//i.test(gift.videoUrl) ? gift.videoUrl : null) ||
       (mEntry?.file && /^https?:\/\//i.test(mEntry.file) ? mEntry.file : null);
 
+    if (candidateUrl) {
+      STREAM_URL_CACHE.set(id, {url: candidateUrl, cachedAt: Date.now()});
+    }
+    return candidateUrl;
+  }
+
+  function rememberHeadChunk(id: string, totalSize: number, chunk: Buffer) {
+    if (chunk.length === 0 || totalSize <= 0) return;
+    if (STREAM_HEAD_CACHE.has(id)) {
+      STREAM_HEAD_CACHE.delete(id);
+    }
+    STREAM_HEAD_CACHE.set(id, {totalSize, chunk});
+    while (STREAM_HEAD_CACHE.size > MAX_HEAD_CACHE_ENTRIES) {
+      const oldestKey = STREAM_HEAD_CACHE.keys().next().value;
+      if (!oldestKey) break;
+      STREAM_HEAD_CACHE.delete(oldestKey);
+    }
+  }
+
+  // High-speed same-origin MP4 stream proxy with Range support, 1-year immutable caching, and RAM head-chunk cache
+  app.all('/api/stream/:id', async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({error: 'Method not allowed'});
+      return;
+    }
+    const {id} = req.params;
+    if (!GIFT_ID_REGEX.test(id)) {
+      res.status(400).json({error: 'معرّف الهدية غير صالح'});
+      return;
+    }
+
+    const localFile = findValidGiftVideo(id);
+    if (localFile) {
+      streamVideoFile(req, res, localFile);
+      return;
+    }
+
+    const candidateUrl = resolveGiftExternalStreamUrl(id);
     if (!candidateUrl) {
       res.status(404).json({error: 'ملف الفيديو غير موجود'});
       return;
     }
 
-    res.redirect(302, candidateUrl);
+    const rangeHeader = typeof req.headers.range === 'string' ? req.headers.range : undefined;
+    const headCached = STREAM_HEAD_CACHE.get(id);
+
+    // Serve exact byte ranges inside our cached 256 KB head chunk directly from RAM (< 1ms)
+    if (req.method === 'GET' && headCached && rangeHeader) {
+      const match = rangeHeader.match(/^bytes=(\d+)-(\d*)$/i);
+      if (match) {
+        const start = Number(match[1]);
+        const reqEnd = match[2] ? Number(match[2]) : headCached.totalSize - 1;
+        if (
+          Number.isFinite(start) &&
+          Number.isFinite(reqEnd) &&
+          start >= 0 &&
+          reqEnd >= start &&
+          reqEnd < headCached.chunk.length
+        ) {
+          const end = Math.min(reqEnd, headCached.chunk.length - 1);
+          const slice = headCached.chunk.subarray(start, end + 1);
+          res.status(206);
+          res.setHeader('Content-Type', 'video/mp4');
+          res.setHeader('Accept-Ranges', 'bytes');
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${headCached.totalSize}`);
+          res.setHeader('Content-Length', String(slice.length));
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          res.setHeader('Access-Control-Allow-Origin', '*');
+          res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.send(slice);
+          return;
+        }
+      }
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const upstreamHeaders: Record<string, string> = {'User-Agent': 'Mozilla/5.0'};
+      if (rangeHeader) {
+        upstreamHeaders.Range = rangeHeader;
+      }
+
+      const upstream = await fetch(candidateUrl, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok && upstream.status !== 206) {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).json({error: 'تعذر جلب ملف الفيديو من المصدر'});
+        }
+        return;
+      }
+
+      res.status(upstream.status === 206 ? 206 : 200);
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      const contentRange = upstream.headers.get('content-range');
+      const contentLength = upstream.headers.get('content-length');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+
+      if (req.method === 'HEAD' || !upstream.body) {
+        clearTimeout(timer);
+        res.end();
+        return;
+      }
+
+      // Capture opening chunk into RAM cache if request starts at byte 0
+      const startsAtZero =
+        !rangeHeader || /^bytes=0-/i.test(rangeHeader.trim());
+      let totalSize = 0;
+      if (contentRange) {
+        const totalMatch = contentRange.match(/\/(\d+)$/);
+        if (totalMatch) totalSize = Number(totalMatch[1]);
+      } else if (contentLength) {
+        totalSize = Number(contentLength);
+      }
+
+      const headBuffers: Buffer[] = [];
+      let collectedBytes = 0;
+      const shouldCollectHead = startsAtZero && !headCached && totalSize > 0;
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream,
+      );
+      nodeStream.on('data', (chunk: Buffer) => {
+        if (shouldCollectHead && collectedBytes < STREAM_HEAD_CHUNK_BYTES) {
+          const remaining = STREAM_HEAD_CHUNK_BYTES - collectedBytes;
+          const part = chunk.length <= remaining ? chunk : chunk.subarray(0, remaining);
+          headBuffers.push(Buffer.from(part));
+          collectedBytes += part.length;
+          if (collectedBytes >= STREAM_HEAD_CHUNK_BYTES || collectedBytes >= totalSize) {
+            rememberHeadChunk(id, totalSize, Buffer.concat(headBuffers));
+          }
+        }
+      });
+      nodeStream.on('error', () => {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      nodeStream.on('end', () => {
+        clearTimeout(timer);
+        if (shouldCollectHead && collectedBytes > 0 && !STREAM_HEAD_CACHE.has(id)) {
+          rememberHeadChunk(id, totalSize, Buffer.concat(headBuffers));
+        }
+      });
+      nodeStream.pipe(res);
+    } catch {
+      clearTimeout(timer);
+      if (!res.headersSent) {
+        res.status(502).json({error: 'تعذر بث ملف الفيديو حالياً'});
+      }
+    }
   });
 
   // Public same-origin MP4 attachment download (works on mobile & desktop without cross-origin CORS/tab blocks)

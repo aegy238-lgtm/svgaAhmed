@@ -208,7 +208,7 @@ export function warmVideoUrl(rawUrl?: string | null): void {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
-    video.preload = 'metadata';
+    video.preload = 'auto';
     video.style.width = '1px';
     video.style.height = '1px';
     container.appendChild(video);

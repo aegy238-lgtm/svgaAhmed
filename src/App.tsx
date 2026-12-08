@@ -67,6 +67,7 @@ import {
   updateGift,
 } from './utils/api';
 import {probeBackendDownloadSupport} from './utils/download';
+import {getPreferredPlayUrl, probeStreamProxySupport} from './utils/phoneCache';
 import {preconnectUrlOrigin, setUrgentPlaybackLock, warmVideoUrl} from './utils/videoSpeedManager';
 
 const ITEMS_PER_PAGE = 24;
@@ -232,6 +233,7 @@ export default function App() {
       setLoadError(null);
       if (data.gifts.length > 0) {
         void probeBackendDownloadSupport(data.gifts[0].id);
+        void probeStreamProxySupport(data.gifts[0].id);
       }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'تعذر تحميل المكتبة');
@@ -251,6 +253,7 @@ export default function App() {
             setLibrary(cached);
             if (cached.gifts.length > 0) {
               void probeBackendDownloadSupport(cached.gifts[0].id);
+              void probeStreamProxySupport(cached.gifts[0].id);
             }
           }
         } catch {
@@ -383,7 +386,7 @@ export default function App() {
 
   const openLightboxForGift = (gift: Gift, sourceList?: Gift[]) => {
     setUrgentPlaybackLock(true);
-    warmVideoUrl(gift.videoUrl);
+    warmVideoUrl(getPreferredPlayUrl(gift));
     const pool = sourceList && sourceList.length > 0 ? sourceList : filteredGifts.length > 0 ? filteredGifts : gifts;
     const idx = pool.findIndex((g) => g.id === gift.id);
     if (idx !== -1) {

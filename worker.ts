@@ -157,6 +157,62 @@ export default {
     }
 
     if (pathname.startsWith('/api/')) {
+      const streamMatch = pathname.match(/^\/api\/stream\/(GIFT_\d{6,})$/);
+      if (streamMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+        const giftId = streamMatch[1];
+        const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
+        const entry = entries.find((m) => m.id === giftId);
+        if (!entry) {
+          return new Response(JSON.stringify({error: 'ملف الفيديو غير موجود'}), {
+            status: 404,
+            headers: JSON_HEADERS,
+          });
+        }
+        const cdnBaseUrl =
+          typeof (mediaConfig as {cdnBaseUrl?: string})?.cdnBaseUrl === 'string'
+            ? (mediaConfig as {cdnBaseUrl: string}).cdnBaseUrl.trim().replace(/\/+$/, '')
+            : '';
+        const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+        const localPath = entry.file || `/gifts/${giftId}.mp4`;
+        const targetUrl = isExternal ? entry.file : resolveCdnUrl(localPath, cdnBaseUrl);
+        const rangeHeader = request.headers.get('Range');
+        const upstreamHeaders: Record<string, string> = {'User-Agent': 'Mozilla/5.0'};
+        if (rangeHeader) upstreamHeaders.Range = rangeHeader;
+
+        const upstream =
+          isExternal || /^https?:\/\//i.test(targetUrl)
+            ? await fetch(targetUrl, {
+                method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+                headers: upstreamHeaders,
+              })
+            : await env.ASSETS.fetch(
+                new Request(new URL(targetUrl, request.url), {
+                  method: request.method,
+                  headers: upstreamHeaders,
+                }),
+              );
+
+        if (!upstream.ok && upstream.status !== 206) {
+          return new Response(JSON.stringify({error: 'تعذر بث ملف الفيديو'}), {
+            status: 502,
+            headers: JSON_HEADERS,
+          });
+        }
+
+        const headers = new Headers(upstream.headers);
+        headers.set('Content-Type', 'video/mp4');
+        headers.set('Accept-Ranges', 'bytes');
+        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
+        headers.set('Access-Control-Allow-Origin', '*');
+        headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+        headers.set('X-Content-Type-Options', 'nosniff');
+
+        return new Response(request.method === 'HEAD' ? null : upstream.body, {
+          status: upstream.status === 206 ? 206 : 200,
+          headers,
+        });
+      }
+
       const downloadMatch = pathname.match(/^\/api\/gifts\/(GIFT_\d{6,})\/download$/);
       if (downloadMatch && (request.method === 'GET' || request.method === 'HEAD')) {
         const giftId = downloadMatch[1];

@@ -1,6 +1,7 @@
 import {Check, Film, Play} from 'lucide-react';
 import {useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
+import {getPreferredPlayUrl} from '../utils/phoneCache';
 import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
 
@@ -30,7 +31,7 @@ export function PortraitGiftCard({
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
 
   const handleWarmVideo = () => {
-    warmVideoUrl(gift.videoUrl);
+    warmVideoUrl(getPreferredPlayUrl(gift));
   };
 
   return (

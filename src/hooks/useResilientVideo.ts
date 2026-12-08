@@ -1,7 +1,11 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {Gift} from '../types/gift';
 import {RESOLVED_EMBEDDED_GIFTS} from '../utils/api';
-import {getCachedVideoBlob} from '../utils/phoneCache';
+import {
+  getCachedVideoBlob,
+  getSameOriginStreamUrl,
+  isStreamProxyLikelyAvailable,
+} from '../utils/phoneCache';
 
 const embeddedVideoById = new Map(
   RESOLVED_EMBEDDED_GIFTS.map((item) => [item.id, item.embeddedVideoUrl]),
@@ -16,10 +20,16 @@ export function useResilientVideo({gift, enabled = true}: UseResilientVideoOptio
   const candidates = useMemo(() => {
     if (!gift) return [];
     const embeddedUrl = embeddedVideoById.get(gift.id);
+    const primaryUrl = gift.videoUrl;
+    const preferStreamProxy =
+      isStreamProxyLikelyAvailable() &&
+      Boolean(primaryUrl && /^https?:\/\//i.test(primaryUrl));
+
     const list = [
-      gift.videoUrl,
+      preferStreamProxy ? getSameOriginStreamUrl(gift.id) : undefined,
+      primaryUrl,
       gift.fallbackVideoUrl,
-      !gift.videoUrl ? embeddedUrl : undefined,
+      !primaryUrl ? embeddedUrl : undefined,
     ].filter((u): u is string => Boolean(u && u.trim()));
 
     return Array.from(new Set(list));

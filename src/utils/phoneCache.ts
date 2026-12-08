@@ -6,8 +6,125 @@ const STORE_NAME = 'snapshots';
 const LIBRARY_KEY = 'latest_library_v1';
 
 const VIDEO_CACHE_NAME = 'ahmed-gifts-videos-v1';
+const COVER_CACHE_NAME = 'ahmed-gifts-covers-v1';
 const VIDEO_META_STORAGE_KEY = 'ahmed_cached_videos_lru_v1';
-const MAX_CACHED_VIDEOS = 35;
+const MAX_CACHED_VIDEOS = 45;
+
+const memoryCoverUrls = new Map<string, string>();
+let streamProxyAvailable: boolean | null = null;
+let streamProxyProbe: Promise<boolean> | null = null;
+
+function isKnownBackendHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const h = window.location.hostname.toLowerCase();
+  return (
+    h === 'localhost' ||
+    h === '127.0.0.1' ||
+    h.endsWith('.run.app') ||
+    h.endsWith('.workers.dev') ||
+    h.endsWith('.vercel.app')
+  );
+}
+
+export function isStreamProxyLikelyAvailable(): boolean {
+  if (streamProxyAvailable !== null) return streamProxyAvailable;
+  return isKnownBackendHost();
+}
+
+export function probeStreamProxySupport(sampleGiftId = 'GIFT_000001'): Promise<boolean> {
+  if (streamProxyAvailable !== null) {
+    return Promise.resolve(streamProxyAvailable);
+  }
+  if (!streamProxyProbe) {
+    streamProxyProbe = fetch(`/api/stream/${encodeURIComponent(sampleGiftId)}`, {
+      method: 'HEAD',
+    })
+      .then((res) => {
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        const ok =
+          (res.ok || res.status === 206 || res.status === 404) &&
+          !ct.includes('text/html') &&
+          (ct.includes('video/') ||
+            ct.includes('application/json') ||
+            ct.includes('octet-stream') ||
+            ct === '');
+        streamProxyAvailable = ok;
+        return ok;
+      })
+      .catch(() => {
+        streamProxyAvailable = false;
+        return false;
+      });
+  }
+  return streamProxyProbe;
+}
+
+export function getSameOriginStreamUrl(giftId: string): string {
+  return `/api/stream/${encodeURIComponent(giftId)}`;
+}
+
+export function getPreferredPlayUrl(gift: Gift): string {
+  const url = gift.videoUrl || '';
+  if (url.startsWith('blob:')) return url;
+  if (isStreamProxyLikelyAvailable() && /^https?:\/\//i.test(url)) {
+    return getSameOriginStreamUrl(gift.id);
+  }
+  return url;
+}
+
+export function getMemoryCoverUrl(giftId: string): string | null {
+  return memoryCoverUrls.get(giftId) ?? null;
+}
+
+export async function getCachedCoverUrl(giftId: string): Promise<string | null> {
+  const inMem = memoryCoverUrls.get(giftId);
+  if (inMem) return inMem;
+  if (typeof caches === 'undefined') return null;
+
+  try {
+    const cache = await caches.open(COVER_CACHE_NAME);
+    const key = `/_cache/covers/${encodeURIComponent(giftId)}.webp`;
+    const match = await cache.match(key);
+    if (!match || !match.ok) return null;
+    const blob = await match.blob();
+    if (blob.size < 120) return null;
+    const objectUrl = URL.createObjectURL(blob);
+    memoryCoverUrls.set(giftId, objectUrl);
+    return objectUrl;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedCoverBlob(giftId: string, blob: Blob): Promise<string | null> {
+  if (blob.size < 120) return null;
+  const existing = memoryCoverUrls.get(giftId);
+  if (existing) return existing;
+
+  const objectUrl = URL.createObjectURL(blob);
+  memoryCoverUrls.set(giftId, objectUrl);
+
+  if (typeof caches !== 'undefined') {
+    try {
+      const cache = await caches.open(COVER_CACHE_NAME);
+      const key = `/_cache/covers/${encodeURIComponent(giftId)}.webp`;
+      await cache.put(
+        key,
+        new Response(blob, {
+          status: 200,
+          headers: {
+            'Content-Type': blob.type || 'image/webp',
+            'Cache-Control': 'public, max-age=31536000',
+          },
+        }),
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  return objectUrl;
+}
 
 interface CachedLibrarySnapshot {
   key: string;
@@ -168,7 +285,9 @@ export async function cacheGiftVideoInBackground(gift: Gift): Promise<void> {
   if (typeof caches === 'undefined' || !gift || isDataSaverEnabled()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
-  const rawUrl = gift.videoUrl;
+  const rawUrl = isStreamProxyLikelyAvailable()
+    ? getSameOriginStreamUrl(gift.id)
+    : gift.videoUrl;
   if (!rawUrl || rawUrl.startsWith('blob:')) return;
 
   const cacheKey = normalizeCacheKeyUrl(rawUrl);
