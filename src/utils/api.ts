@@ -1,6 +1,7 @@
 import {createDefaultCategories} from '../data/defaultCategories';
-import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
+import {EMBEDDED_GIFTS, type EmbeddedGiftEntry} from '../data/embeddedGifts';
 import bakedFolders from '../data/folders.json';
+import bakedGiftsJson from '../data/gifts.json';
 import mediaConfig from '../data/mediaConfig.json';
 import type {
   Category,
@@ -12,6 +13,29 @@ import type {
 } from '../types/gift';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
+
+const RESOLVED_EMBEDDED_GIFTS: EmbeddedGiftEntry[] = (() => {
+  const byId = new Map<string, EmbeddedGiftEntry>();
+  if (Array.isArray(EMBEDDED_GIFTS)) {
+    for (const item of EMBEDDED_GIFTS) {
+      if (item && typeof item.id === 'string') {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  if (Array.isArray(bakedGiftsJson)) {
+    for (const raw of bakedGiftsJson as MergedGiftEntry[]) {
+      if (raw && typeof raw.id === 'string' && !byId.has(raw.id)) {
+        byId.set(raw.id, {
+          ...raw,
+          embeddedVideoUrl: raw.file,
+          embeddedThumbnailUrl: null,
+        });
+      }
+    }
+  }
+  return Array.from(byId.values());
+})();
 
 function getStaticCdnBaseUrl(): string {
   const raw = (mediaConfig as Partial<MediaConfig>)?.cdnBaseUrl;
@@ -27,7 +51,7 @@ function resolveStaticUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: stri
 }
 
 function embeddedEntryToGift(
-  entry: (typeof EMBEDDED_GIFTS)[number],
+  entry: EmbeddedGiftEntry,
   cdnBaseUrl: string,
   fallbackNow: string,
 ): Gift {
@@ -70,7 +94,7 @@ function embeddedEntryToGift(
 function buildBakedFallbackLibrary(): LibraryData {
   const cdnBaseUrl = getStaticCdnBaseUrl();
   const now = new Date().toISOString();
-  const gifts: Gift[] = EMBEDDED_GIFTS
+  const gifts: Gift[] = RESOLVED_EMBEDDED_GIFTS
     .map((entry) => embeddedEntryToGift(entry, cdnBaseUrl, now))
     .reverse();
 
@@ -216,13 +240,18 @@ export async function fetchLibrary(): Promise<LibraryData> {
   try {
     const res = await fetch('/api/library', {cache: 'no-store'});
     const data = await parseJsonResponse<LibraryData>(res);
-    const embeddedById = new Map(EMBEDDED_GIFTS.map((item) => [item.id, item]));
+    const incomingGifts = Array.isArray(data.gifts) ? data.gifts : [];
+    const incomingCategories = Array.isArray(data.categories) ? data.categories : [];
+    data.gifts = incomingGifts;
+    data.categories = incomingCategories.length > 0 ? incomingCategories : FALLBACK_CATEGORIES;
+
+    const embeddedById = new Map(RESOLVED_EMBEDDED_GIFTS.map((item) => [item.id, item]));
 
     if (!data.isDevMode && data.gifts.length === 0) {
-      if (EMBEDDED_GIFTS.length > 0) {
+      if (RESOLVED_EMBEDDED_GIFTS.length > 0) {
         return {
           ...buildBakedFallbackLibrary(),
-          categories: data.categories.length > 0 ? data.categories : FALLBACK_CATEGORIES,
+          categories: data.categories,
           folders: Array.isArray(data.folders) ? data.folders : (bakedFolders as ResourceFolderLink[]),
         };
       }
@@ -250,7 +279,9 @@ export async function fetchLibrary(): Promise<LibraryData> {
           return {
             ...gift,
             videoUrl: recoveredUrl,
-            fallbackVideoUrl: gift.fallbackVideoUrl || (recoveredUrl !== embedded.embeddedVideoUrl ? embedded.embeddedVideoUrl : undefined),
+            fallbackVideoUrl:
+              gift.fallbackVideoUrl ||
+              (recoveredUrl !== embedded.embeddedVideoUrl ? embedded.embeddedVideoUrl : undefined),
             thumbnailUrl: null,
             coverTime: gift.coverTime ?? embedded.coverTime,
             merged: true,
@@ -268,7 +299,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
 
       if (!data.isDevMode) {
         const existingIds = new Set(data.gifts.map((g) => g.id));
-        const missingEmbedded = EMBEDDED_GIFTS.filter((item) => !existingIds.has(item.id));
+        const missingEmbedded = RESOLVED_EMBEDDED_GIFTS.filter((item) => !existingIds.has(item.id));
         if (missingEmbedded.length > 0) {
           const cdnBaseUrl = data.cdnBaseUrl || getStaticCdnBaseUrl();
           const now = new Date().toISOString();
@@ -297,7 +328,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
 
     return data;
   } catch {
-    if (EMBEDDED_GIFTS.length > 0) {
+    if (RESOLVED_EMBEDDED_GIFTS.length > 0) {
       return buildBakedFallbackLibrary();
     }
     const publicEntries = await fetchPublicManifestEntries();

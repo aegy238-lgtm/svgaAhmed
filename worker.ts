@@ -1,6 +1,7 @@
 import {createDefaultCategories} from './src/data/defaultCategories.ts';
 import {EMBEDDED_GIFTS} from './src/data/embeddedGifts.ts';
 import bakedFolders from './src/data/folders.json';
+import bakedGiftsJson from './src/data/gifts.json';
 import mediaConfig from './src/data/mediaConfig.json';
 import type {Gift, MergedGiftEntry, ResourceFolderLink} from './src/types/gift.ts';
 
@@ -18,7 +19,20 @@ const JSON_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-const bakedManifest: MergedGiftEntry[] = EMBEDDED_GIFTS;
+const bakedManifest: MergedGiftEntry[] = (() => {
+  const byId = new Map<string, MergedGiftEntry>();
+  if (Array.isArray(EMBEDDED_GIFTS)) {
+    for (const item of EMBEDDED_GIFTS) {
+      if (item && typeof item.id === 'string') byId.set(item.id, item);
+    }
+  }
+  if (Array.isArray(bakedGiftsJson)) {
+    for (const item of bakedGiftsJson as MergedGiftEntry[]) {
+      if (item && typeof item.id === 'string' && !byId.has(item.id)) byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values());
+})();
 
 function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
   if (!pathOrUrl) return '';
