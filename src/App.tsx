@@ -129,7 +129,7 @@ export default function App() {
     }
   }, [canShowDashboard, activeView]);
 
-  // Content & asset inspection guard in showcase view (blocks right-click on media, drag-saving, and DevTools shortcuts)
+  // Content & asset inspection guard (blocks right-click on media, drag-saving, and DevTools shortcuts)
   useEffect(() => {
     const handleContextMenu = (e: MouseEvent) => {
       const target = e.target as HTMLElement | null;
@@ -481,7 +481,7 @@ export default function App() {
       : categoryMap.get(selectedCategoryId) || (isAr ? 'كل الهدايا' : 'All effects');
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9]">
+    <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9] overflow-x-clip">
       {/* Top Navigation Bar */}
       <header className="sticky top-0 z-30 h-14 sm:h-16 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06] px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6">
         {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
@@ -550,15 +550,15 @@ export default function App() {
           )}
         </nav>
 
-        {/* Zone 3: Language Toggle + Gift Box Trigger (matching top-right EN + Bag in 00:08) */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Language Toggle + Gift Box Trigger */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {canShowDashboard && (
             <button
               type="button"
               onClick={() =>
                 setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
               }
-              className="md:hidden h-9 px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+              className="md:hidden h-8 sm:h-9 px-2 sm:px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[11px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
             >
               <LayoutDashboard className="w-3.5 h-3.5" />
               <span>{isAr ? 'تحكم' : 'Dev'}</span>
@@ -568,7 +568,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
-            className="h-9 px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-[11px] sm:text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
             title={isAr ? 'Switch to English' : 'التبديل للعربية'}
           >
             <Globe className="w-3.5 h-3.5 text-[#2DD4BF]" />
@@ -579,7 +579,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setGiftBoxOpen(true)}
-            className="relative h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-[#2DD4BF]/15 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-white inline-flex items-center gap-2 transition-colors whitespace-nowrap cursor-pointer"
+            className="relative h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-white/[0.05] hover:bg-[#2DD4BF]/15 border border-white/[0.1] hover:border-[#2DD4BF]/45 text-white inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap cursor-pointer"
             aria-label={isAr ? 'فتح صندوق الهدايا' : 'Open Gift Box'}
           >
             <GiftIcon className="w-4 h-4 text-[#2DD4BF]" />
@@ -718,6 +718,41 @@ export default function App() {
                   <span className="font-code text-sm text-slate-400 tabular-nums" dir="ltr">
                     #{filteredGifts.length}
                   </span>
+                </div>
+
+                {/* Mobile Quick Category Switcher (visible on mobile/tablet so categories stay one tap away) */}
+                <div className="lg:hidden flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryId('all')}
+                    className={`h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                      selectedCategoryId === 'all'
+                        ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#5EEAD4]'
+                        : 'bg-[#0A101B] border-white/[0.08] text-slate-300'
+                    }`}
+                  >
+                    {isAr ? `الكل (${gifts.length})` : `All (${gifts.length})`}
+                  </button>
+                  {categories.map((cat) => {
+                    const count = gifts.filter((g) => g.categoryId === cat.id).length;
+                    if (count === 0) return null;
+                    const active = selectedCategoryId === cat.id;
+                    const label = isAr ? cat.name : cat.nameEn || cat.name;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedCategoryId(cat.id)}
+                        className={`h-9 px-3.5 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/45 text-[#5EEAD4]'
+                            : 'bg-[#0A101B] border-white/[0.08] text-slate-300'
+                        }`}
+                      >
+                        {label} ({count})
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Search Input + Compact Filters */}
@@ -937,9 +972,9 @@ export default function App() {
               </div>
             </section>
 
-            {/* Quiet Footer matching 00:12 */}
-            <footer className="border-t border-white/[0.06] bg-[#060912] py-7 px-5 sm:px-8 lg:px-10">
-              <div className="max-w-[1360px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+            {/* Quiet Footer */}
+            <footer className="border-t border-white/[0.06] bg-[#060912] pt-7 pb-20 sm:pb-7 px-4 sm:px-8 lg:px-10">
+              <div className="max-w-[1360px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-2.5 sm:gap-3 text-xs text-slate-500 text-center sm:text-start">
                 <div>
                   <span className="font-brand font-bold text-slate-200">AHMED GIFT LIBRARY</span>
                   <span className="mx-2 text-slate-700">·</span>
@@ -1022,18 +1057,18 @@ export default function App() {
         </>
       )}
 
-      {/* Floating WhatsApp Direct Contact Button */}
+      {/* Floating WhatsApp Direct Contact Watermark Button */}
       <a
         href={`https://wa.me/201027633072?text=${encodeURIComponent(
           isAr
-            ? 'مرحباً، أتواصل معكم بخصوص الهدايا في مكتبة أحمد'
+            ? 'مرحباً، أتواصل معكم بخصوص الهدايا والإطارات في مكتبة أحمد'
             : 'Hello, I am reaching out regarding Ahmed Gift Library',
         )}`}
         target="_blank"
         rel="noopener noreferrer"
         aria-label={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
         title={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
-        className="group fixed bottom-5 left-5 z-40 flex items-center gap-2.5 h-13 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
+        className="group fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex items-center gap-2.5 h-12 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
       >
         <span
           className="pointer-events-none absolute inset-0 rounded-full bg-[#25D366]/45 animate-ping opacity-40"

@@ -31,13 +31,9 @@ function buildBakedFallbackLibrary(): LibraryData {
     .map((entry) => {
       const embedded = embeddedById.get(entry.id);
       const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
-      const localPath = embedded?.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
-      const videoUrl = isExternal ? localPath : resolveStaticUrl(localPath, cdnBaseUrl);
-      const fallbackVideoUrl = isExternal
-        ? undefined
-        : videoUrl !== localPath
-          ? localPath
-          : `/gifts/${entry.id}.mp4`;
+      const localPath = `/api/stream/${entry.id}`;
+      const videoUrl = resolveStaticUrl(localPath, cdnBaseUrl) || localPath;
+      const fallbackVideoUrl = videoUrl !== localPath ? localPath : undefined;
       const localThumb = isExternal
         ? embedded?.embeddedThumbnailUrl || entry.thumbnail || null
         : embedded?.embeddedThumbnailUrl || entry.thumbnail || `/thumbnails/${entry.id}.jpg`;
@@ -59,7 +55,7 @@ function buildBakedFallbackLibrary(): LibraryData {
         height: entry.height,
         featured: Boolean(entry.featured),
         sourceType: isExternal ? ('external' as const) : ('local' as const),
-        externalVideoUrl: isExternal ? localPath : null,
+        externalVideoUrl: null,
         videoFileName: `${entry.id}.mp4`,
         thumbnailFileName: thumbnailUrl ? `${entry.id}.jpg` : null,
         videoUrl,
@@ -144,12 +140,16 @@ export async function fetchLibrary(): Promise<LibraryData> {
           return {
             ...gift,
             videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
+            fallbackVideoUrl: gift.fallbackVideoUrl,
             thumbnailUrl: gift.thumbnailUrl || embedded.embeddedThumbnailUrl,
             videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
           };
         }
 
-        return gift;
+        return {
+          ...gift,
+          fallbackVideoUrl: gift.fallbackVideoUrl,
+        };
       });
     }
 

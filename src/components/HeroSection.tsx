@@ -42,15 +42,12 @@ export function HeroSection({
   } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift)});
 
   return (
-    <section
-      className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden select-none"
-      onContextMenu={(e) => e.preventDefault()}
-    >
-      <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-16 lg:py-20">
+    <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
+      <div className="max-w-[1360px] mx-auto px-4 sm:px-8 lg:px-12 py-8 sm:py-14 lg:py-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
           {/* Primary Text Column */}
           <div className="lg:col-span-6 space-y-5 sm:space-y-6 text-center lg:text-start">
-            <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
+            <p className="text-[10px] sm:text-[11px] font-semibold tracking-[0.16em] uppercase text-[#5EEAD4]/85">
               {isAr
                 ? 'مكتبة خاصة · معاينة كاملة · جودة أصلية'
                 : 'CURATED · FULL LENGTH · READY TO PREVIEW'}
@@ -63,14 +60,14 @@ export function HeroSection({
               </span>
             </h1>
 
-            <p className="text-sm sm:text-base text-slate-400 max-w-md mx-auto lg:mx-0 leading-relaxed">
+            <p className="text-xs sm:text-base text-slate-400 max-w-md mx-auto lg:mx-0 leading-relaxed">
               {isAr
                 ? 'أقوى تأثيرات وهدايا البث المباشر وغرف الصوت، مصنفة باحترافية وجاهزة للمعاينة الفورية والإضافة لصندوق الهدايا.'
                 : 'The strongest live gift effects, organized by category and ready to preview or add to your gift box.'}
             </p>
 
             {/* Two Hero CTAs */}
-            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-2.5 sm:gap-3 pt-1">
               <button
                 type="button"
                 onClick={onExploreGallery}
@@ -89,7 +86,7 @@ export function HeroSection({
             </div>
 
             {/* 3-Column Metric Row */}
-            <div className="pt-4 grid grid-cols-3 gap-4 sm:gap-6 max-w-md mx-auto lg:mx-0 border-t border-white/[0.07]">
+            <div className="pt-4 grid grid-cols-3 gap-3 sm:gap-6 max-w-md mx-auto lg:mx-0 border-t border-white/[0.07]">
               <div>
                 <p className="font-brand text-xl sm:text-3xl font-bold text-white tabular-nums">
                   {gifts.length}
@@ -118,10 +115,10 @@ export function HeroSection({
           </div>
 
           {/* Iconic 3D Phone + Flanking Preview Cards Showcase */}
-          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[405px] sm:min-h-[480px]">
+          <div className="lg:col-span-6 relative flex items-center justify-center min-h-[390px] sm:min-h-[480px]">
             {/* Ambient Emerald Aura Behind Phone */}
             <div
-              className="pointer-events-none absolute w-[280px] h-[280px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
+              className="pointer-events-none absolute w-[320px] h-[320px] sm:w-[390px] sm:h-[390px] rounded-full bg-[#2DD4BF]/12 blur-[75px]"
               aria-hidden="true"
             />
 
@@ -138,7 +135,8 @@ export function HeroSection({
                   alt={sideLeftGift.name}
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className="pointer-events-none w-full h-full object-cover opacity-80"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
@@ -166,7 +164,8 @@ export function HeroSection({
                   alt={sideRightGift.name}
                   draggable={false}
                   referrerPolicy="no-referrer"
-                  className="pointer-events-none w-full h-full object-cover opacity-80"
+                  onContextMenu={(e) => e.preventDefault()}
+                  className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-4 text-center">
@@ -189,7 +188,8 @@ export function HeroSection({
               {/* Inner Phone Screen */}
               <div
                 onClick={() => centerGift && onOpenGiftPreview(centerGift)}
-                className={`relative w-full h-full rounded-[29px] sm:rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center ${
+                onContextMenu={(e) => e.preventDefault()}
+                className={`relative w-full h-full rounded-[29px] sm:rounded-[31px] overflow-hidden bg-[#04070D] flex flex-col items-center justify-center select-none ${
                   centerGift ? 'cursor-pointer group' : ''
                 }`}
               >
@@ -208,15 +208,17 @@ export function HeroSection({
                         controlsList="nodownload noplaybackrate"
                         disablePictureInPicture
                         onContextMenu={(e) => e.preventDefault()}
+                        onDragStart={(e) => e.preventDefault()}
                         onError={handleVideoError}
-                        className="pointer-events-none w-full h-full object-cover"
+                        className="w-full h-full object-cover pointer-events-none select-none"
                       />
                     ) : centerGift.thumbnailUrl ? (
                       <img
                         src={getGiftThumbnailSrc(centerGift)}
                         alt={centerGift.name}
                         draggable={false}
-                        className="pointer-events-none w-full h-full object-cover"
+                        onContextMenu={(e) => e.preventDefault()}
+                        className="w-full h-full object-cover pointer-events-none select-none"
                       />
                     ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#0A1824] via-[#060C16] to-[#04070D]">

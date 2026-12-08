@@ -155,8 +155,8 @@ export function GiftBoxDrawer({
               </p>
               <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
                 {isAr
-                  ? 'اضغط على زر "إضافة للصندوق" أسفل أي هدية لتجميعها هنا وإرسالها عبر واتساب أو نسخ أكوادها.'
-                  : 'Click "Add to Box" on any gift card to collect and send them via WhatsApp or export them.'}
+                  ? 'اضغط على زر "إضافة للصندوق" أسفل أي هدية لتجميعها هنا ونسخ أكوادها أو تصديرها دفعة واحدة.'
+                  : 'Click "Add to Box" on any gift card to collect and export them together.'}
               </p>
             </div>
           ) : (
@@ -175,8 +175,10 @@ export function GiftBoxDrawer({
                     <img
                       src={getGiftThumbnailSrc(gift)}
                       alt={gift.name}
+                      draggable={false}
                       referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="w-full h-full object-cover select-none pointer-events-none"
                     />
                   ) : (
                     <Film className="w-4 h-4 text-slate-500" />
@@ -204,8 +206,8 @@ export function GiftBoxDrawer({
         </div>
 
         {/* Sticky Footer matching 00:08–00:11 */}
-        <div className="p-5 bg-[#070B14] border-t border-white/[0.08] space-y-2.5">
-          <div className="flex items-center justify-between text-xs pb-0.5">
+        <div className="p-5 bg-[#070B14] border-t border-white/[0.08] space-y-3">
+          <div className="flex items-center justify-between text-xs">
             <span className="text-slate-400">
               {isAr ? 'عدد الهدايا:' : 'Items:'}{' '}
               <strong className="font-code text-white text-sm tabular-nums">
@@ -224,40 +226,11 @@ export function GiftBoxDrawer({
             )}
           </div>
 
-          {selectedGifts.length > 0 ? (
-            <a
-              href={whatsappHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() =>
-                onNotify(
-                  'success',
-                  isAr
-                    ? 'جاري تحويلك إلى واتساب لإرسال الهدايا المختارة'
-                    : 'Opening WhatsApp to send selected gifts',
-                )
-              }
-              className="w-full h-11 rounded-xl bg-[#25D366] hover:bg-[#20BD5A] text-[#03150B] font-bold text-sm inline-flex items-center justify-center gap-2 transition-colors shadow-[0_8px_24px_rgba(37,211,102,0.22)] cursor-pointer"
-            >
-              <MessageCircle className="w-4 h-4 stroke-[2.4]" />
-              <span>{isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
-            </a>
-          ) : (
-            <button
-              type="button"
-              disabled
-              className="w-full h-11 rounded-xl bg-[#25D366]/40 text-[#03150B] font-bold text-sm inline-flex items-center justify-center gap-2 opacity-40 cursor-not-allowed"
-            >
-              <MessageCircle className="w-4 h-4 stroke-[2.4]" />
-              <span>{isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
-            </button>
-          )}
-
           <button
             type="button"
             disabled={selectedGifts.length === 0}
             onClick={handleCopyAllCodes}
-            className="w-full h-10 rounded-xl accent-gradient-bg text-[#04120F] font-bold text-xs inline-flex items-center justify-center gap-2 transition-all disabled:opacity-40 cursor-pointer"
+            className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] font-bold text-sm inline-flex items-center justify-center gap-2 transition-all disabled:opacity-40 cursor-pointer"
           >
             {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
             <span>
@@ -270,6 +243,24 @@ export function GiftBoxDrawer({
                   : 'Copy all gift codes'}
             </span>
           </button>
+
+          <a
+            href={selectedGifts.length > 0 ? whatsappHref : undefined}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={selectedGifts.length === 0}
+            onClick={(e) => {
+              if (selectedGifts.length === 0) e.preventDefault();
+            }}
+            className={`w-full h-11 rounded-xl font-bold text-sm inline-flex items-center justify-center gap-2 transition-all ${
+              selectedGifts.length === 0
+                ? 'bg-[#25D366]/20 text-white/40 pointer-events-none'
+                : 'bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_8px_24px_rgba(37,211,102,0.28)] cursor-pointer'
+            }`}
+          >
+            <MessageCircle className="w-4 h-4 shrink-0" />
+            <span>{isAr ? 'إرسال عبر واتساب' : 'Send via WhatsApp'}</span>
+          </a>
 
           <div className="flex items-center gap-2">
             <button

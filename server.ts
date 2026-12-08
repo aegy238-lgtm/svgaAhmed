@@ -641,8 +641,7 @@ function buildLibraryResponse(isDevMode: boolean) {
     writeManifest(validManifest);
   }
 
-  // If storage/library.json is empty (e.g. clean published container) but baked manifest has gifts,
-  // hydrate with signed /api/stream/:id URLs so raw upstream URLs are never exposed to the client!
+  // Hydrate or mask all video URLs behind signed /api/stream/:id endpoints so upstream links and direct files are never leaked
   if (gifts.length === 0 && validManifest.length > 0) {
     gifts = [...validManifest].reverse().map((entry) => {
       const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file);
@@ -652,8 +651,8 @@ function buildLibraryResponse(isDevMode: boolean) {
           `${entry.id}.jpg`,
         ),
       );
-      const localThumbPath = hasThumb ? `/thumbnails/${entry.id}.jpg` : entry.thumbnail || null;
       const signedStreamUrl = `/api/stream/${entry.id}?st=${signStreamToken(entry.id)}`;
+      const localThumbPath = hasThumb ? `/thumbnails/${entry.id}.jpg` : entry.thumbnail || null;
       return {
         id: entry.id,
         name: entry.name,
@@ -687,7 +686,6 @@ function buildLibraryResponse(isDevMode: boolean) {
       const isExternal =
         g.sourceType === 'external' ||
         Boolean(g.externalVideoUrl && /^https?:\/\//i.test(g.externalVideoUrl));
-      const signedStreamUrl = `/api/stream/${g.id}?st=${signStreamToken(g.id)}`;
 
       if (isExternal) {
         const hasPublicThumb = Boolean(
@@ -710,7 +708,7 @@ function buildLibraryResponse(isDevMode: boolean) {
           ...g,
           sourceType: 'external',
           externalVideoUrl: null,
-          videoUrl: signedStreamUrl,
+          videoUrl: `/api/stream/${g.id}?st=${signStreamToken(g.id)}`,
           fallbackVideoUrl: undefined,
           mergedFilePath: g.merged ? `/api/stream/${g.id}` : null,
           thumbnailUrl: resolveWithCdn(thumbUrl, cdnBaseUrl) || thumbUrl,
@@ -734,15 +732,17 @@ function buildLibraryResponse(isDevMode: boolean) {
           ? `/api/media/thumbnails/${g.thumbnailFileName}`
           : g.thumbnailUrl;
 
+      const available = hasMergedFile || hasUploadFile;
+
       return {
         ...g,
         sourceType: 'local',
         externalVideoUrl: null,
-        videoUrl: hasMergedFile || hasUploadFile ? signedStreamUrl : g.videoUrl,
+        videoUrl: `/api/stream/${g.id}?st=${signStreamToken(g.id)}`,
         fallbackVideoUrl: undefined,
         mergedFilePath: g.merged ? `/api/stream/${g.id}` : null,
         thumbnailUrl: resolveWithCdn(localThumbUrl, cdnBaseUrl) || localThumbUrl,
-        videoAvailable: hasMergedFile || hasUploadFile,
+        videoAvailable: available,
       };
     });
   }
@@ -933,7 +933,7 @@ async function startServer() {
     },
   });
 
-  // Protected signed stream proxy: hides upstream video URLs & blocks direct browser tab downloads
+  // Protected video stream proxy (signed token + blocks direct document navigation so source links stay hidden)
   app.get('/api/stream/:id', async (req, res) => {
     const {id} = req.params;
     if (!GIFT_ID_REGEX.test(id)) {
@@ -941,65 +941,65 @@ async function startServer() {
       return;
     }
 
-    if (isDirectDocumentRequest(req) || !verifyStreamToken(id, req.query.st)) {
+    if (isDirectDocumentRequest(req)) {
       res.status(403).json({error: 'الوصول المباشر إلى ملفات الفيديو غير مسموح'});
+      return;
+    }
+
+    if (!verifyStreamToken(id, req.query.st)) {
+      res.status(403).json({error: 'رمز البث غير صالح أو منتهي الصلاحية'});
+      return;
+    }
+
+    const localFile = findValidGiftVideo(id);
+    if (localFile) {
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Disposition', 'inline');
+      streamVideoFile(req, res, localFile);
       return;
     }
 
     const lib = readLibrary();
     const manifest = readManifest();
-    const libGift = lib.gifts.find((g) => g.id === id);
-    const manGift = manifest.find((m) => m.id === id);
+    const gift = lib.gifts.find((g) => g.id === id);
+    const mEntry = manifest.find((m) => m.id === id);
 
-    const localPath = findValidGiftVideo(id, libGift?.videoFileName);
-    if (localPath) {
-      res.setHeader('Content-Disposition', 'inline');
-      res.setHeader('Cache-Control', 'private, no-store');
-      streamVideoFile(req, res, localPath);
-      return;
-    }
-
-    const remoteUrl =
-      (libGift?.externalVideoUrl && /^https?:\/\//i.test(libGift.externalVideoUrl)
-        ? libGift.externalVideoUrl
+    const candidateUrl =
+      (gift?.externalVideoUrl && /^https?:\/\//i.test(gift.externalVideoUrl)
+        ? gift.externalVideoUrl
         : null) ||
-      (manGift?.file && /^https?:\/\//i.test(manGift.file) ? manGift.file : null);
+      (gift?.videoUrl && /^https?:\/\//i.test(gift.videoUrl) ? gift.videoUrl : null) ||
+      (mEntry?.file && /^https?:\/\//i.test(mEntry.file) ? mEntry.file : null);
 
-    if (!remoteUrl) {
+    if (!candidateUrl) {
       res.status(404).json({error: 'ملف الفيديو غير موجود'});
       return;
     }
 
-    const abortController = new AbortController();
-    req.on('close', () => {
-      if (!res.writableEnded) {
-        abortController.abort();
-      }
-    });
+    const controller = new AbortController();
+    req.on('close', () => controller.abort());
 
     try {
-      const upstreamHeaders: Record<string, string> = {
-        'User-Agent': 'Mozilla/5.0',
-      };
-      if (typeof req.headers.range === 'string' && req.headers.range.trim()) {
+      const upstreamHeaders: Record<string, string> = {};
+      if (typeof req.headers.range === 'string') {
         upstreamHeaders.Range = req.headers.range;
       }
 
-      const upstream = await fetch(remoteUrl, {
+      const upstream = await fetch(candidateUrl, {
         headers: upstreamHeaders,
-        signal: abortController.signal,
+        signal: controller.signal,
       });
 
       if (!upstream.ok && upstream.status !== 206) {
         if (!res.headersSent) {
-          res.status(upstream.status === 404 ? 404 : 502).json({error: 'تعذر تشغيل البث حالياً'});
+          res.status(upstream.status === 404 ? 404 : 502).json({error: 'تعذر جلب ملف الفيديو'});
         }
         return;
       }
 
       res.status(upstream.status);
       res.setHeader('Content-Type', upstream.headers.get('content-type') || 'video/mp4');
-      res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+      res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'private, no-store');
       res.setHeader('Content-Disposition', 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1016,21 +1016,21 @@ async function startServer() {
 
       const nodeStream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
       nodeStream.on('error', () => {
-        if (!res.writableEnded) res.end();
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
       });
       nodeStream.pipe(res);
     } catch {
-      if (!res.headersSent) {
-        res.status(502).json({error: 'تعذر الاتصال بمصدر الفيديو'});
+      if (!controller.signal.aborted && !res.headersSent) {
+        res.status(502).json({error: 'تعذر بث ملف الفيديو'});
       }
     }
   });
 
-  // Serve merged gifts with Range support and fallback across public/gifts, dist/gifts, and storage/uploads.
-  // Block direct browser navigation to raw MP4 files.
+  // Serve merged gifts with Range support; block direct browser navigation
   app.get('/gifts/:filename', (req, res) => {
     if (isDirectDocumentRequest(req)) {
-      res.status(403).json({error: 'الوصول المباشر غير مسموح'});
+      res.status(403).json({error: 'الوصول المباشر إلى ملفات الموقع غير مسموح'});
       return;
     }
     const {filename} = req.params;
@@ -1086,10 +1086,10 @@ async function startServer() {
     res.json(manifest);
   });
 
-  // Stream uploaded original video with full HTTP Range support (block direct navigation)
+  // Stream uploaded original video with full HTTP Range support; block direct browser navigation
   app.get('/api/media/videos/:filename', (req, res) => {
     if (isDirectDocumentRequest(req)) {
-      res.status(403).json({error: 'الوصول المباشر غير مسموح'});
+      res.status(403).json({error: 'الوصول المباشر إلى ملفات الموقع غير مسموح'});
       return;
     }
     const {filename} = req.params;

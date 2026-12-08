@@ -2325,7 +2325,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.873Z",
   },
   {
     id: "GIFT_000119",
@@ -2345,7 +2345,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.873Z",
   },
   {
     id: "GIFT_000120",
@@ -2365,7 +2365,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.873Z",
   },
   {
     id: "GIFT_000121",
@@ -2385,7 +2385,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.873Z",
   },
   {
     id: "GIFT_000122",
@@ -2405,7 +2405,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000123",
@@ -2425,7 +2425,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000124",
@@ -2445,7 +2445,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000125",
@@ -2465,7 +2465,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000126",
@@ -2485,7 +2485,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000127",
@@ -2505,7 +2505,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000128",
@@ -2525,7 +2525,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000129",
@@ -2545,7 +2545,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000130",
@@ -2565,7 +2565,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000131",
@@ -2585,7 +2585,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000132",
@@ -2605,7 +2605,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000133",
@@ -2625,7 +2625,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000134",
@@ -2645,7 +2645,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000135",
@@ -2665,7 +2665,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000136",
@@ -2685,7 +2685,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000137",
@@ -2705,7 +2705,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.859Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000138",
@@ -2725,7 +2725,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000139",
@@ -2745,7 +2745,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000140",
@@ -2765,7 +2765,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000141",
@@ -2785,7 +2785,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.874Z",
   },
   {
     id: "GIFT_000142",
@@ -2805,7 +2805,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000143",
@@ -2825,7 +2825,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000144",
@@ -2845,7 +2845,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000145",
@@ -2865,7 +2865,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000146",
@@ -2885,7 +2885,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000147",
@@ -2905,7 +2905,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000148",
@@ -2925,7 +2925,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000149",
@@ -2945,7 +2945,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000150",
@@ -2965,7 +2965,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000151",
@@ -2985,7 +2985,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000152",
@@ -3005,7 +3005,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000153",
@@ -3025,7 +3025,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000154",
@@ -3045,7 +3045,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000155",
@@ -3065,7 +3065,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000156",
@@ -3085,7 +3085,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000157",
@@ -3105,7 +3105,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.860Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000158",
@@ -3125,7 +3125,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000159",
@@ -3145,7 +3145,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000160",
@@ -3165,7 +3165,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000161",
@@ -3185,7 +3185,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000162",
@@ -3205,7 +3205,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000163",
@@ -3225,7 +3225,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000164",
@@ -3245,7 +3245,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000165",
@@ -3265,7 +3265,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.861Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000166",
@@ -3285,7 +3285,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.863Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000167",
@@ -3305,7 +3305,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:16.863Z",
+    mergedAt: "2026-12-08T00:42:06.875Z",
   },
   {
     id: "GIFT_000168",
@@ -3325,7 +3325,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.011Z",
   },
   {
     id: "GIFT_000169",
@@ -3345,7 +3345,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000170",
@@ -3365,7 +3365,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000171",
@@ -3385,7 +3385,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000172",
@@ -3405,7 +3405,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000173",
@@ -3425,7 +3425,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000174",
@@ -3445,7 +3445,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000175",
@@ -3465,7 +3465,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000176",
@@ -3485,7 +3485,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000177",
@@ -3505,7 +3505,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000178",
@@ -3525,7 +3525,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000179",
@@ -3545,7 +3545,7 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
   {
     id: "GIFT_000180",
@@ -3565,6 +3565,6 @@ export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = [
     height: 1280,
     featured: false,
     sourceType: "external",
-    mergedAt: "2026-12-08T00:17:24.572Z",
+    mergedAt: "2026-12-08T00:42:14.012Z",
   },
 ];

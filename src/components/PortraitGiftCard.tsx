@@ -53,14 +53,13 @@ export function PortraitGiftCard({
         setHovered(false);
         setVideoReady(false);
       }}
-      className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden select-none ${
+      className={`group flex flex-col rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
           : 'border-white/[0.08] hover:border-[#2DD4BF]/40'
       } ${compact ? 'w-[164px] sm:w-[205px] shrink-0' : 'w-full'}`}
-      onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Tall Vertical 9:14 Media Viewport */}
+      {/* Tall Vertical 9:14 Media Viewport matching reference video */}
       <div
         role="button"
         tabIndex={0}
@@ -71,10 +70,11 @@ export function PortraitGiftCard({
             onOpenPreview(gift);
           }
         }}
+        onContextMenu={(e) => e.preventDefault()}
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
-        className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF]"
+        className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] select-none"
       >
-        {/* Thumbnail Image (Default for maximum performance; falls back to static video poster frame if missing) */}
+        {/* Thumbnail Image */}
         {resolvedThumbSrc && !thumbFailed ? (
           <img
             src={resolvedThumbSrc}
@@ -85,7 +85,7 @@ export function PortraitGiftCard({
             onContextMenu={(e) => e.preventDefault()}
             onDragStart={(e) => e.preventDefault()}
             onError={() => setThumbFailed(true)}
-            className={`pointer-events-none w-full h-full object-cover transition-opacity duration-200 ${
+            className={`w-full h-full object-cover pointer-events-none select-none transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />
@@ -98,7 +98,8 @@ export function PortraitGiftCard({
             controlsList="nodownload noplaybackrate"
             disablePictureInPicture
             onContextMenu={(e) => e.preventDefault()}
-            className={`pointer-events-none w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
+            onDragStart={(e) => e.preventDefault()}
+            className={`w-full h-full object-cover bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
               showHoverVideo ? 'opacity-0' : 'opacity-100'
             }`}
           />
@@ -127,13 +128,14 @@ export function PortraitGiftCard({
             controlsList="nodownload noplaybackrate"
             disablePictureInPicture
             onContextMenu={(e) => e.preventDefault()}
+            onDragStart={(e) => e.preventDefault()}
             onLoadedData={() => setVideoReady(true)}
             onCanPlay={() => setVideoReady(true)}
             onError={() => {
               setVideoReady(false);
               handleVideoError();
             }}
-            className={`pointer-events-none absolute inset-0 w-full h-full object-cover bg-[#04070D] transition-opacity duration-200 ${
+            className={`absolute inset-0 w-full h-full object-cover bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
               videoReady ? 'opacity-100' : 'opacity-0'
             }`}
           />

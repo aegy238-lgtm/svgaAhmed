@@ -156,18 +156,17 @@ export function PhoneLightboxModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#03050B]/94 backdrop-blur-xl flex items-start md:items-center justify-center p-4 pt-14 pb-8 sm:p-8 overflow-y-auto select-none"
+      className="fixed inset-0 z-50 bg-[#03050B]/94 backdrop-blur-xl flex items-start md:items-center justify-center pt-14 pb-8 px-4 sm:p-8 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="phone-lightbox-id"
       onClick={onClose}
-      onContextMenu={(e) => e.preventDefault()}
     >
       {/* Top Close Button */}
       <button
         type="button"
         onClick={onClose}
-        className="fixed top-3.5 end-3.5 sm:top-5 sm:end-5 z-30 w-10 h-10 rounded-full bg-[#0A101B]/90 hover:bg-white/[0.14] border border-white/[0.16] text-slate-200 hover:text-white flex items-center justify-center backdrop-blur-md transition-colors cursor-pointer"
+        className="fixed top-3.5 end-3.5 sm:top-5 sm:end-5 z-20 w-10 h-10 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/[0.14] text-slate-200 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         aria-label={isAr ? 'إغلاق المعاينة' : 'Close preview'}
       >
         <X className="w-5 h-5" />
@@ -175,7 +174,7 @@ export function PhoneLightboxModal({
 
       {/* Main Centered Two-Column Showcase */}
       <div
-        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-5 md:gap-12 items-center my-auto"
+        className="relative w-full max-w-4xl grid grid-cols-1 md:grid-cols-12 gap-6 sm:gap-8 md:gap-12 items-center my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Phone Mockup Stage with Orbital Glow */}
@@ -186,14 +185,14 @@ export function PhoneLightboxModal({
             aria-hidden="true"
           />
           <div
-            className="pointer-events-none absolute w-[230px] sm:w-[290px] h-[230px] sm:h-[290px] rounded-full bg-[#2DD4BF]/12 blur-[70px]"
+            className="pointer-events-none absolute w-[240px] sm:w-[290px] h-[240px] sm:h-[290px] rounded-full bg-[#2DD4BF]/12 blur-[70px]"
             aria-hidden="true"
           />
 
           {/* Smartphone Bezel */}
           <div className="relative z-10 w-[224px] sm:w-[292px] h-[432px] sm:h-[570px] rounded-[36px] sm:rounded-[42px] p-2 sm:p-2.5 bg-gradient-to-b from-[#202D40] via-[#101826] to-[#0A101B] border border-white/[0.18] shadow-[0_30px_90px_rgba(0,0,0,0.9),0_0_60px_rgba(45,212,191,0.14)]">
             {/* Dynamic Island */}
-            <div className="absolute top-3.5 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-16 sm:w-20 h-3.5 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
+            <div className="absolute top-3 sm:top-4 left-1/2 -translate-x-1/2 z-20 w-16 sm:w-20 h-3.5 sm:h-4 rounded-full bg-black border border-white/[0.08]" />
 
             {/* Phone Screen */}
             <div
@@ -201,7 +200,7 @@ export function PhoneLightboxModal({
                 if (!videoUnavailable) togglePlay();
               }}
               onContextMenu={(e) => e.preventDefault()}
-              className="relative w-full h-full rounded-[29px] sm:rounded-[33px] overflow-hidden bg-[#04070D] cursor-pointer"
+              className="relative w-full h-full rounded-[29px] sm:rounded-[33px] overflow-hidden bg-[#04070D] cursor-pointer select-none"
             >
               {isRecovering ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
@@ -211,7 +210,7 @@ export function PhoneLightboxModal({
                       alt={gift.name}
                       draggable={false}
                       onContextMenu={(e) => e.preventDefault()}
-                      className="pointer-events-none absolute inset-0 w-full h-full object-cover opacity-50"
+                      className="absolute inset-0 w-full h-full object-cover opacity-50 select-none pointer-events-none"
                     />
                   )}
                   <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
@@ -227,7 +226,9 @@ export function PhoneLightboxModal({
                     <img
                       src={getGiftThumbnailSrc(gift)}
                       alt={gift.name}
-                      className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px]"
+                      draggable={false}
+                      onContextMenu={(e) => e.preventDefault()}
+                      className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px] select-none pointer-events-none"
                     />
                   )}
                   <div className="relative z-10 mx-4 p-4 rounded-2xl bg-[#070B14]/90 border border-amber-400/35 text-center space-y-2.5 backdrop-blur-md">
@@ -277,7 +278,7 @@ export function PhoneLightboxModal({
                   onPlay={() => setIsPlaying(true)}
                   onPause={() => setIsPlaying(false)}
                   onError={handleVideoError}
-                  className="pointer-events-none w-full h-full object-contain bg-[#04070D] select-none"
+                  className="w-full h-full object-contain bg-[#04070D] pointer-events-none select-none"
                 />
               )}
 
@@ -306,21 +307,21 @@ export function PhoneLightboxModal({
 
         {/* Right Technical Details & Action Controls */}
         <div className="md:col-span-6 max-w-sm w-full mx-auto space-y-4 sm:space-y-6">
-          <div>
+          <div className="text-center md:text-start">
             <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#5EEAD4]/85">
               {isAr ? 'تأثير مباشر' : 'LIVE EFFECT'}
             </p>
             <h2
               id="phone-lightbox-id"
-              className="font-code text-2xl sm:text-4xl font-bold text-white mt-1.5 tracking-tight"
+              className="font-code text-2xl sm:text-4xl font-bold text-white mt-1 sm:mt-1.5 tracking-tight"
               dir="ltr"
             >
               {gift.id}
             </h2>
-            <p className="text-sm text-slate-300 mt-1.5 font-medium">{gift.name}</p>
+            <p className="text-sm text-slate-300 mt-1 sm:mt-1.5 font-medium">{gift.name}</p>
 
             {/* Quiet unboxed metadata line */}
-            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 mt-3">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs text-slate-400 mt-3">
               <span>{categoryName}</span>
               <span aria-hidden="true" className="text-slate-600">
                 ·
