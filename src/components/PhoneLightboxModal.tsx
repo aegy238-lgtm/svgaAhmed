@@ -15,7 +15,6 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 import {
@@ -73,8 +72,6 @@ export function PhoneLightboxModal({
     if (!gift) return;
     probeBackendDownloadSupport(gift.id).then(setProxyReady);
   }, [gift?.id]);
-
-  const giftThumb = useGiftThumbnail(gift);
 
   const {
     activeSrc,
@@ -220,16 +217,6 @@ export function PhoneLightboxModal({
             >
               {isRecovering ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
-                  {gift.thumbnailUrl && !giftThumb.failed && giftThumb.src && (
-                    <img
-                      src={giftThumb.src}
-                      alt={gift.name}
-                      draggable={false}
-                      onContextMenu={(e) => e.preventDefault()}
-                      onError={giftThumb.handleError}
-                      className="absolute inset-0 w-full h-full object-cover opacity-50 select-none pointer-events-none"
-                    />
-                  )}
                   <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
                     <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
                     <span className="text-[11px] font-medium text-slate-200">
@@ -239,16 +226,6 @@ export function PhoneLightboxModal({
                 </div>
               ) : videoUnavailable || !activeSrc ? (
                 <div className="relative w-full h-full flex flex-col items-center justify-center bg-[#04070D]">
-                  {gift.thumbnailUrl && !giftThumb.failed && giftThumb.src && (
-                    <img
-                      src={giftThumb.src}
-                      alt={gift.name}
-                      draggable={false}
-                      onContextMenu={(e) => e.preventDefault()}
-                      onError={giftThumb.handleError}
-                      className="absolute inset-0 w-full h-full object-cover opacity-35 blur-[2px] select-none pointer-events-none"
-                    />
-                  )}
                   <div className="relative z-10 mx-4 p-4 rounded-2xl bg-[#070B14]/90 border border-amber-400/35 text-center space-y-2.5 backdrop-blur-md">
                     <div className="w-10 h-10 mx-auto rounded-full bg-amber-400/15 text-amber-300 flex items-center justify-center">
                       <AlertTriangle className="w-5 h-5" />
@@ -283,7 +260,6 @@ export function PhoneLightboxModal({
                   ref={videoRef}
                   key={`${gift.id}-${activeSrc}`}
                   src={activeSrc}
-                  poster={giftThumb.src || undefined}
                   autoPlay
                   loop
                   muted={isMuted}

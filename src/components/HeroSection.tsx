@@ -1,7 +1,7 @@
 import {Film, Play, Plus} from 'lucide-react';
-import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {VideoFrameCover} from './VideoFrameCover';
 
 interface HeroSectionProps {
   lang: AppLanguage;
@@ -34,10 +34,6 @@ export function HeroSection({
   const centerGift = showcasePool[0] ?? null;
   const sideLeftGift = showcasePool[1] ?? null;
   const sideRightGift = showcasePool[2] ?? null;
-
-  const leftThumb = useGiftThumbnail(sideLeftGift);
-  const rightThumb = useGiftThumbnail(sideRightGift);
-  const centerThumb = useGiftThumbnail(centerGift);
 
   const {
     activeSrc: centerVideoSrc,
@@ -133,15 +129,17 @@ export function HeroSection({
                 sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
-              {sideLeftGift?.thumbnailUrl && !leftThumb.failed && leftThumb.src ? (
-                <img
-                  src={leftThumb.src}
-                  alt={sideLeftGift.name}
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  onContextMenu={(e) => e.preventDefault()}
-                  onError={leftThumb.handleError}
-                  className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
+              {sideLeftGift ? (
+                <VideoFrameCover
+                  gift={sideLeftGift}
+                  lazy={false}
+                  className="w-full h-full object-cover opacity-80"
+                  fallback={
+                    <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
+                      <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#2DD4BF]/40 mb-1 sm:mb-2" />
+                      <span className="font-code text-[8px] sm:text-[10px] text-slate-500">MP4 HD</span>
+                    </div>
+                  }
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
@@ -163,15 +161,17 @@ export function HeroSection({
                 sideRightGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
-              {sideRightGift?.thumbnailUrl && !rightThumb.failed && rightThumb.src ? (
-                <img
-                  src={rightThumb.src}
-                  alt={sideRightGift.name}
-                  draggable={false}
-                  referrerPolicy="no-referrer"
-                  onContextMenu={(e) => e.preventDefault()}
-                  onError={rightThumb.handleError}
-                  className="w-full h-full object-cover opacity-80 select-none pointer-events-none"
+              {sideRightGift ? (
+                <VideoFrameCover
+                  gift={sideRightGift}
+                  lazy={false}
+                  className="w-full h-full object-cover opacity-80"
+                  fallback={
+                    <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
+                      <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#10B981]/40 mb-1 sm:mb-2" />
+                      <span className="font-code text-[8px] sm:text-[10px] text-slate-500">FULL SCREEN</span>
+                    </div>
+                  }
                 />
               ) : (
                 <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
@@ -205,7 +205,6 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
-                        poster={centerThumb.src || undefined}
                         autoPlay
                         muted
                         loop
@@ -216,15 +215,6 @@ export function HeroSection({
                         onContextMenu={(e) => e.preventDefault()}
                         onDragStart={(e) => e.preventDefault()}
                         onError={handleVideoError}
-                        className="w-full h-full object-cover pointer-events-none select-none"
-                      />
-                    ) : centerGift.thumbnailUrl && !centerThumb.failed && centerThumb.src ? (
-                      <img
-                        src={centerThumb.src}
-                        alt={centerGift.name}
-                        draggable={false}
-                        onContextMenu={(e) => e.preventDefault()}
-                        onError={centerThumb.handleError}
                         className="w-full h-full object-cover pointer-events-none select-none"
                       />
                     ) : (

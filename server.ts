@@ -643,6 +643,18 @@ function buildLibraryResponse(isDevMode: boolean) {
         videoAvailable: true,
       };
     });
+
+    if (isDevMode && gifts.length > 0) {
+      const maxSeq = gifts.reduce((acc, g) => {
+        const n = Number(g.id.replace('GIFT_', ''));
+        return Number.isFinite(n) && n > acc ? n : acc;
+      }, 0);
+      lib.gifts = gifts;
+      if (maxSeq >= lib.nextSequence) {
+        lib.nextSequence = maxSeq + 1;
+      }
+      saveLibrary(lib);
+    }
   } else {
     gifts = gifts.map((g) => {
       const isExternal =
@@ -2081,12 +2093,13 @@ async function startServer() {
       return 0;
     };
 
-    // 1) Remove unused static screenshots, duplicate src/assets, leftover thumbnail directories, and orphan .zip archives
+    // 1) Remove unused static screenshots, duplicate src/assets, leftover thumbnail directories, stale dist media, and orphan .zip archives
     dedupedBytes += removeTargetWithBytes(path.resolve(PUBLIC_DIR, 'assets'));
     dedupedBytes += removeTargetWithBytes(path.resolve(ROOT_DIR, 'src', 'assets'));
     dedupedBytes += removeTargetWithBytes(path.resolve(PUBLIC_DIR, 'thumbnails'));
     dedupedBytes += removeTargetWithBytes(path.resolve(PUBLIC_DIR, 'thumbs'));
     dedupedBytes += removeTargetWithBytes(path.resolve(STORAGE_DIR, 'thumbnails'));
+    dedupedBytes += removeTargetWithBytes(path.resolve(DIST_DIR, 'assets', 'aistudio'));
     dedupedBytes += removeTargetWithBytes(path.resolve(DIST_DIR, 'thumbnails'));
     dedupedBytes += removeTargetWithBytes(path.resolve(DIST_DIR, 'thumbs'));
     try {
@@ -2103,14 +2116,17 @@ async function startServer() {
       dedupedBytes += removeTargetWithBytes(path.resolve(ROOT_DIR, 'bun.lock'));
     }
 
-    // 2) Prune orphaned MP4s in public/gifts and storage/uploads (e.g. external gifts with leftover local copies)
-    for (const dir of [MERGED_GIFTS_DIR, UPLOADS_DIR]) {
+    // 2) Prune orphaned MP4s in public/gifts, dist/gifts, and storage/uploads (e.g. external gifts with leftover local copies)
+    for (const dir of [MERGED_GIFTS_DIR, DIST_GIFTS_DIR, UPLOADS_DIR]) {
       if (!fs.existsSync(dir)) continue;
       for (const entry of fs.readdirSync(dir)) {
         const id = entry.replace(/\.mp4$/i, '');
         if (!activeLocalIds.has(id)) {
           dedupedBytes += removeTargetWithBytes(resolveSafePath(dir, entry));
         }
+      }
+      if (fs.existsSync(dir) && fs.readdirSync(dir).length === 0) {
+        removeTargetWithBytes(dir);
       }
     }
 
@@ -2457,12 +2473,13 @@ async function startServer() {
     const state = buildLibraryResponse(true);
     const payload = {
       app: 'AHMED GIFT LIBRARY',
-      schemaVersion: 1,
+      schemaVersion: 2,
       exportedAt: new Date().toISOString(),
       nextSequence: state.nextSequence,
       categories: state.categories,
       gifts: state.gifts,
       manifest: state.manifest,
+      folders: state.folders,
     };
     const fileName = `ahmed-gift-library-backup-${new Date().toISOString().slice(0, 10)}.json`;
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -2478,12 +2495,14 @@ async function startServer() {
     }
 
     const lib = readLibrary();
+    const manifest = readManifest();
     const existingCatIds = new Set(lib.categories.map((c) => c.id));
     const existingGiftIds = new Set(lib.gifts.map((g) => g.id));
 
     let importedCategories = 0;
     let importedGifts = 0;
     let skippedDuplicates = 0;
+    let manifestUpdated = false;
 
     if (Array.isArray(body.categories)) {
       for (const rawCat of body.categories) {
@@ -2509,59 +2528,164 @@ async function startServer() {
       }
     }
 
-    if (Array.isArray(body.gifts)) {
-      for (const rawGift of body.gifts) {
-        if (!rawGift || typeof rawGift !== 'object') continue;
-        const id = typeof rawGift.id === 'string' ? rawGift.id.trim() : '';
-        if (!GIFT_ID_REGEX.test(id)) continue;
+    const rawGiftsSource = Array.isArray(body.gifts)
+      ? body.gifts
+      : Array.isArray(body.manifest)
+        ? body.manifest
+        : [];
 
-        if (existingGiftIds.has(id)) {
-          skippedDuplicates += 1;
-          continue;
-        }
+    for (const rawGift of rawGiftsSource) {
+      if (!rawGift || typeof rawGift !== 'object') continue;
+      const id = typeof rawGift.id === 'string' ? rawGift.id.trim() : '';
+      if (!GIFT_ID_REGEX.test(id)) continue;
 
-        const videoFileName = `${id}.mp4`;
-        const videoPath = resolveSafePath(UPLOADS_DIR, videoFileName);
-        if (!fs.existsSync(videoPath) || !isValidMp4File(videoPath)) {
-          continue;
-        }
+      if (existingGiftIds.has(id)) {
+        skippedDuplicates += 1;
+        continue;
+      }
 
-        const categoryId = existingCatIds.has(String(rawGift.categoryId))
-          ? String(rawGift.categoryId)
-          : lib.categories[0]?.id ?? 'other-gifts';
+      const categoryId = existingCatIds.has(String(rawGift.categoryId))
+        ? String(rawGift.categoryId)
+        : lib.categories[0]?.id ?? 'other-gifts';
 
-        const stat = fs.statSync(videoPath);
-        const duration =
-          typeof rawGift.duration === 'number' &&
-          Number.isFinite(rawGift.duration) &&
-          rawGift.duration >= 0
-            ? Number(rawGift.duration.toFixed(2))
+      const duration =
+        typeof rawGift.duration === 'number' &&
+        Number.isFinite(rawGift.duration) &&
+        rawGift.duration >= 0
+          ? Number(rawGift.duration.toFixed(2))
+          : 0;
+      const coverTime = sanitizeCoverTime(rawGift.coverTime);
+      const now = new Date().toISOString();
+
+      const rawExtUrl =
+        (typeof rawGift.externalVideoUrl === 'string' && isValidHttpUrl(rawGift.externalVideoUrl)
+          ? rawGift.externalVideoUrl.trim()
+          : null) ||
+        (typeof rawGift.videoUrl === 'string' && isValidHttpUrl(rawGift.videoUrl)
+          ? rawGift.videoUrl.trim()
+          : null) ||
+        (typeof rawGift.file === 'string' && isValidHttpUrl(rawGift.file)
+          ? rawGift.file.trim()
+          : null);
+
+      const isExternal =
+        rawGift.sourceType === 'external' || Boolean(rawExtUrl);
+
+      if (isExternal && rawExtUrl) {
+        const size =
+          typeof rawGift.size === 'number' && Number.isFinite(rawGift.size) && rawGift.size > 0
+            ? Math.round(rawGift.size)
             : 0;
-
-        const now = new Date().toISOString();
-        lib.gifts.push({
+        const importedGift: Gift = {
           id,
           name: sanitizeDisplayName(rawGift.name, id),
           categoryId,
           format: 'mp4',
-          size: stat.size,
+          size,
+          originalSize:
+            typeof rawGift.originalSize === 'number' && rawGift.originalSize > 0
+              ? Math.round(rawGift.originalSize)
+              : size,
+          optimized: Boolean(rawGift.optimized),
+          savedPercent: typeof rawGift.savedPercent === 'number' ? rawGift.savedPercent : 0,
           duration,
-          coverTime: sanitizeCoverTime(rawGift.coverTime),
+          coverTime,
           featured: Boolean(rawGift.featured),
           width: typeof rawGift.width === 'number' ? rawGift.width : undefined,
           height: typeof rawGift.height === 'number' ? rawGift.height : undefined,
-          videoFileName,
+          sourceType: 'external',
+          externalVideoUrl: rawExtUrl,
+          videoFileName: `${id}.mp4`,
           thumbnailFileName: null,
-          videoUrl: `/api/media/videos/${videoFileName}`,
+          videoUrl: rawExtUrl,
           thumbnailUrl: null,
           createdAt: typeof rawGift.createdAt === 'string' ? rawGift.createdAt : now,
           updatedAt: now,
           merged: false,
           mergedAt: null,
           mergedFilePath: null,
-        });
+          videoAvailable: true,
+        };
+        if (rawGift.merged !== false) {
+          const mRes = mergeGiftRecord(importedGift, manifest);
+          if (mRes.status === 'merged') manifestUpdated = true;
+        }
+        lib.gifts.push(importedGift);
         existingGiftIds.add(id);
         importedGifts += 1;
+        continue;
+      }
+
+      const videoFileName = `${id}.mp4`;
+      const existingLocalVideo = findValidGiftVideo(id, videoFileName);
+      if (!existingLocalVideo) {
+        continue;
+      }
+
+      const stat = fs.statSync(existingLocalVideo);
+      const isAlreadyMerged = Boolean(findExistingFile([MERGED_GIFTS_DIR], videoFileName));
+      const localGift: Gift = {
+        id,
+        name: sanitizeDisplayName(rawGift.name, id),
+        categoryId,
+        format: 'mp4',
+        size: stat.size,
+        duration,
+        coverTime,
+        featured: Boolean(rawGift.featured),
+        width: typeof rawGift.width === 'number' ? rawGift.width : undefined,
+        height: typeof rawGift.height === 'number' ? rawGift.height : undefined,
+        sourceType: 'local',
+        videoFileName,
+        thumbnailFileName: null,
+        videoUrl: isAlreadyMerged ? `/gifts/${videoFileName}` : `/api/media/videos/${videoFileName}`,
+        thumbnailUrl: null,
+        createdAt: typeof rawGift.createdAt === 'string' ? rawGift.createdAt : now,
+        updatedAt: now,
+        merged: false,
+        mergedAt: null,
+        mergedFilePath: null,
+        videoAvailable: true,
+      };
+      if (isAlreadyMerged || rawGift.merged === true) {
+        const mRes = mergeGiftRecord(localGift, manifest);
+        if (mRes.status === 'merged') manifestUpdated = true;
+      }
+      lib.gifts.push(localGift);
+      existingGiftIds.add(id);
+      importedGifts += 1;
+    }
+
+    if (Array.isArray(body.folders)) {
+      const existingFolders = readFolders();
+      const existingFolderUrls = new Set(existingFolders.map((f) => f.url.trim()));
+      const addedFolders: ResourceFolderLink[] = [];
+      for (const rawFolder of body.folders) {
+        if (!rawFolder || typeof rawFolder !== 'object') continue;
+        const title = sanitizeDisplayName(rawFolder.title, '');
+        const url = typeof rawFolder.url === 'string' ? rawFolder.url.trim() : '';
+        if (!title || !isValidHttpUrl(url) || existingFolderUrls.has(url)) continue;
+        existingFolderUrls.add(url);
+        addedFolders.push({
+          id:
+            typeof rawFolder.id === 'string' && SAFE_FOLDER_ID_REGEX.test(rawFolder.id)
+              ? rawFolder.id
+              : `FOLDER_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+          title,
+          url,
+          previewUrl:
+            typeof rawFolder.previewUrl === 'string' && isValidHttpUrl(rawFolder.previewUrl)
+              ? rawFolder.previewUrl.trim()
+              : undefined,
+          description: sanitizeDisplayName(rawFolder.description, '') || undefined,
+          createdAt:
+            typeof rawFolder.createdAt === 'string' ? rawFolder.createdAt : new Date().toISOString(),
+        });
+      }
+      if (addedFolders.length > 0) {
+        const mergedFolders = [...addedFolders, ...existingFolders];
+        atomicWriteJson(SRC_FOLDERS_PATH, mergedFolders);
+        lib.folders = mergedFolders;
       }
     }
 
@@ -2574,6 +2698,9 @@ async function startServer() {
     }
 
     saveLibrary(lib);
+    if (manifestUpdated) {
+      writeManifest(manifest);
+    }
     res.json({
       message:
         `تم الاستيراد: ${importedCategories} تصنيف و ${importedGifts} هدية` +

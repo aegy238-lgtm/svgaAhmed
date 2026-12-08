@@ -16,9 +16,11 @@ import type {Category, Gift} from '../types/gift';
 import {createGiftsFromUrlsBatch, mergeGiftToCode, uploadGiftFile} from '../utils/api';
 import {
   cleanFileNameToTitle,
+  computeGiftCoverTime,
   extractVideoMetadata,
   formatBytes,
   formatDuration,
+  parseCoverTimeInput,
 } from '../utils/media';
 
 const MAX_URL_SLOTS = 50;
@@ -28,17 +30,24 @@ interface UrlSlotItem {
   videoUrl: string;
   name: string;
   categoryId: string;
+  coverTime: string;
   status: 'idle' | 'saved' | 'error';
   createdGiftId?: string;
   errorMessage?: string;
 }
 
-function createUrlSlots(count: number, categoryId: string, startIndex = 0): UrlSlotItem[] {
+function createUrlSlots(
+  count: number,
+  categoryId: string,
+  coverTime = '',
+  startIndex = 0,
+): UrlSlotItem[] {
   return Array.from({length: count}, (_, i) => ({
     key: `slot-${Date.now()}-${startIndex + i}-${Math.random().toString(36).slice(2, 6)}`,
     videoUrl: '',
     name: '',
     categoryId,
+    coverTime,
     status: 'idle',
   }));
 }
@@ -61,6 +70,56 @@ function canonicalUrlKey(raw: string): string {
   }
 }
 
+function LocalFileFramePreview({
+  file,
+  duration,
+  coverTime,
+}: {
+  file: File;
+  duration: number;
+  coverTime?: number;
+}) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const url = URL.createObjectURL(file);
+    setObjectUrl(url);
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+
+  if (!objectUrl) {
+    return <Film className="w-5 h-5 text-slate-500" />;
+  }
+
+  const seekSec = computeGiftCoverTime(duration, coverTime);
+
+  return (
+    <video
+      src={`${objectUrl}#t=${seekSec}`}
+      muted
+      playsInline
+      preload="metadata"
+      onLoadedMetadata={(e) => {
+        const video = e.currentTarget;
+        const realDur =
+          Number.isFinite(video.duration) && video.duration > 0 ? video.duration : duration;
+        const target = computeGiftCoverTime(realDur, coverTime);
+        video.pause();
+        if (Math.abs(video.currentTime - target) > 0.12) {
+          try {
+            video.currentTime = target;
+          } catch {
+            // Ignore seek timing error
+          }
+        }
+      }}
+      className="w-full h-full object-cover pointer-events-none select-none"
+    />
+  );
+}
+
 interface UploadQueueItem {
   localId: string;
   file: File;
@@ -69,8 +128,6 @@ interface UploadQueueItem {
   duration: number;
   width: number;
   height: number;
-  thumbnailBlob: Blob | null;
-  thumbnailPreviewUrl: string | null;
   status: 'extracting' | 'ready' | 'uploading' | 'done' | 'error' | 'unplayable';
   createdGiftId?: string;
   finalSize?: number;
@@ -101,6 +158,7 @@ export function UploadModal({
   const [bulkCategoryId, setBulkCategoryId] = useState<string>(
     defaultCategoryId !== 'all' ? defaultCategoryId : categories[0]?.id ?? 'animated-gifts',
   );
+  const [fileCoverTimeInput, setFileCoverTimeInput] = useState('');
   const [autoMerge, setAutoMerge] = useState(true);
   const [markFeatured, setMarkFeatured] = useState(false);
   const [smartOptimize, setSmartOptimize] = useState(true);
@@ -108,6 +166,7 @@ export function UploadModal({
   const [isUploading, setIsUploading] = useState(false);
 
   // Multi-slot URL batch mode state (up to 50 separate gift slots)
+  const [urlCoverTimeInput, setUrlCoverTimeInput] = useState('');
   const [urlSlots, setUrlSlots] = useState<UrlSlotItem[]>(() =>
     createUrlSlots(
       10,
@@ -135,14 +194,6 @@ export function UploadModal({
     }
   }, [isOpen, defaultCategoryId, categories]);
 
-  useEffect(() => {
-    return () => {
-      for (const item of queue) {
-        if (item.thumbnailPreviewUrl) URL.revokeObjectURL(item.thumbnailPreviewUrl);
-      }
-    };
-  }, []);
-
   if (!isOpen) return null;
 
   const addFiles = async (fileList: FileList | File[]) => {
@@ -159,8 +210,6 @@ export function UploadModal({
       duration: 0,
       width: 0,
       height: 0,
-      thumbnailBlob: null,
-      thumbnailPreviewUrl: null,
       status: 'extracting',
     }));
 
@@ -176,8 +225,6 @@ export function UploadModal({
                 duration: info.duration,
                 width: info.width,
                 height: info.height,
-                thumbnailBlob: info.thumbnailBlob,
-                thumbnailPreviewUrl: info.thumbnailPreviewUrl,
                 status: info.playable ? 'ready' : 'unplayable',
                 errorMessage: info.playable
                   ? undefined
@@ -209,11 +256,7 @@ export function UploadModal({
   };
 
   const removeItem = (localId: string) => {
-    setQueue((prev) => {
-      const target = prev.find((i) => i.localId === localId);
-      if (target?.thumbnailPreviewUrl) URL.revokeObjectURL(target.thumbnailPreviewUrl);
-      return prev.filter((i) => i.localId !== localId);
-    });
+    setQueue((prev) => prev.filter((i) => i.localId !== localId));
   };
 
   const handleUploadAll = async () => {
@@ -223,6 +266,7 @@ export function UploadModal({
     setIsUploading(true);
     const uploadedGifts: Gift[] = [];
     let mergedCount = 0;
+    const parsedCoverTime = parseCoverTimeInput(fileCoverTimeInput);
 
     for (const item of pending) {
       setQueue((prev) =>
@@ -237,11 +281,11 @@ export function UploadModal({
           name: item.name.trim() || cleanFileNameToTitle(item.file.name),
           categoryId: item.categoryId,
           duration: item.duration,
+          coverTime: parsedCoverTime,
           width: item.width || undefined,
           height: item.height || undefined,
           featured: markFeatured,
           optimize: smartOptimize,
-          thumbnailBlob: item.thumbnailBlob,
         });
 
         if (!res?.gift?.id) {
@@ -301,6 +345,13 @@ export function UploadModal({
     );
   };
 
+  const applyUrlCoverTimeToAll = (val: string) => {
+    setUrlCoverTimeInput(val);
+    setUrlSlots((prev) =>
+      prev.map((slot) => (slot.status !== 'saved' ? {...slot, coverTime: val} : slot)),
+    );
+  };
+
   const expandUrlSlots = (targetOrDelta: number, absolute = false) => {
     setUrlSlots((prev) => {
       const nextCount = Math.min(
@@ -308,7 +359,10 @@ export function UploadModal({
         absolute ? Math.max(prev.length, targetOrDelta) : prev.length + targetOrDelta,
       );
       if (nextCount <= prev.length) return prev;
-      return [...prev, ...createUrlSlots(nextCount - prev.length, urlCategoryId, prev.length)];
+      return [
+        ...prev,
+        ...createUrlSlots(nextCount - prev.length, urlCategoryId, urlCoverTimeInput, prev.length),
+      ];
     });
   };
 
@@ -383,6 +437,7 @@ export function UploadModal({
             videoUrl: url,
             name: derived,
             categoryId: urlCategoryId,
+            coverTime: urlCoverTimeInput,
             status: 'idle',
           });
         }
@@ -465,6 +520,7 @@ export function UploadModal({
           videoUrl: cleanUrl,
           name: slot.name.trim() || fallbackTitle,
           categoryId: slot.categoryId || urlCategoryId,
+          coverTime: parseCoverTimeInput(slot.coverTime || urlCoverTimeInput),
           featured: markFeatured,
           autoMerge,
         }));
@@ -523,11 +579,8 @@ export function UploadModal({
 
   const handleClose = () => {
     if (isUploading || urlSubmitting) return;
-    for (const item of queue) {
-      if (item.thumbnailPreviewUrl) URL.revokeObjectURL(item.thumbnailPreviewUrl);
-    }
     setQueue([]);
-    setUrlSlots(createUrlSlots(10, urlCategoryId));
+    setUrlSlots(createUrlSlots(10, urlCategoryId, urlCoverTimeInput));
     setBulkPasteOpen(false);
     setBulkPasteText('');
     onClose();
@@ -646,22 +699,42 @@ export function UploadModal({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.07]">
-                <div className="flex items-center gap-2.5">
-                  <label htmlFor="bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
-                    التصنيف:
-                  </label>
-                  <select
-                    id="bulk-cat"
-                    value={bulkCategoryId}
-                    onChange={(e) => applyCategoryToAll(e.target.value)}
-                    className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
+                      التصنيف:
+                    </label>
+                    <select
+                      id="bulk-cat"
+                      value={bulkCategoryId}
+                      onChange={(e) => applyCategoryToAll(e.target.value)}
+                      className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="file-cover-time" className="text-xs font-medium text-slate-300 shrink-0">
+                      ثانية الغلاف:
+                    </label>
+                    <input
+                      id="file-cover-time"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      dir="ltr"
+                      value={fileCoverTimeInput}
+                      onChange={(e) => setFileCoverTimeInput(e.target.value)}
+                      placeholder="تلقائي"
+                      title="ثانية التوقف لعرض واجهة الهدية من الفيديو (اتركه فارغاً للتحديد التلقائي)"
+                      className="w-24 h-9 px-2.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4">
@@ -716,15 +789,11 @@ export function UploadModal({
                         className="flex flex-col sm:flex-row sm:items-center gap-3 p-3 rounded-xl bg-[#05080F] border border-white/[0.08]"
                       >
                         <div className="w-14 h-16 rounded-lg bg-[#0E1828] overflow-hidden shrink-0 flex items-center justify-center border border-white/[0.06]">
-                          {item.thumbnailPreviewUrl ? (
-                            <img
-                              src={item.thumbnailPreviewUrl}
-                              alt={item.name}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Film className="w-5 h-5 text-slate-500" />
-                          )}
+                          <LocalFileFramePreview
+                            file={item.file}
+                            duration={item.duration}
+                            coverTime={parseCoverTimeInput(fileCoverTimeInput)}
+                          />
                         </div>
 
                         <div className="flex-1 min-w-0 grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -874,7 +943,7 @@ export function UploadModal({
               {/* Top Info & Bulk Controls */}
               <div className="rounded-xl bg-[#05080F] border border-[#2DD4BF]/25 p-3.5 text-xs text-slate-300 leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <span>
-                  ضع كل رابط MP4 في خانه منفصلة (حتى 50 هدية دفعة واحدة). تُعرض الهدية مباشرة من الفيديو الأصلي عبر الرابط دون إنشاء صور بديلة.
+                  ضع كل رابط MP4 في خانه منفصلة (حتى 50 هدية دفعة واحدة). تقف الواجهة الخارجية على جزء محدد من مدة الفيديو نفسه بدون إنشاء أي صور لتقليل حجم المشروع.
                 </span>
                 <button
                   type="button"
@@ -915,24 +984,44 @@ export function UploadModal({
                 </div>
               )}
 
-              {/* Bulk Category + Flags + Expand Rows */}
+              {/* Bulk Category + Cover Second + Flags + Expand Rows */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.07]">
-                <div className="flex items-center gap-2">
-                  <label htmlFor="url-bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
-                    التصنيف:
-                  </label>
-                  <select
-                    id="url-bulk-cat"
-                    value={urlCategoryId}
-                    onChange={(e) => applyUrlCategoryToAll(e.target.value)}
-                    className="h-8 px-2.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
-                  </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="url-bulk-cat" className="text-xs font-medium text-slate-300 shrink-0">
+                      التصنيف:
+                    </label>
+                    <select
+                      id="url-bulk-cat"
+                      value={urlCategoryId}
+                      onChange={(e) => applyUrlCategoryToAll(e.target.value)}
+                      className="h-8 px-2.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs text-slate-100 focus:outline-none focus:border-[#2DD4BF]/60"
+                    >
+                      {categories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="url-bulk-cover" className="text-xs font-medium text-slate-300 shrink-0">
+                      ثانية الواجهة:
+                    </label>
+                    <input
+                      id="url-bulk-cover"
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      dir="ltr"
+                      value={urlCoverTimeInput}
+                      onChange={(e) => applyUrlCoverTimeToAll(e.target.value)}
+                      placeholder="تلقائي 45%"
+                      title="حدد الثانية التي يقف عليها الفيديو كواجهة (أو اتركه فارغاً لاختيار منتصف المدة تلقائياً)"
+                      className="w-24 h-8 px-2 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
@@ -1032,7 +1121,7 @@ export function UploadModal({
                       />
                     </div>
 
-                    <div className="flex items-center gap-2 sm:w-[300px] shrink-0">
+                    <div className="flex items-center gap-2 sm:w-[360px] shrink-0">
                       <input
                         type="text"
                         disabled={urlSubmitting || slot.status === 'saved'}
@@ -1056,7 +1145,7 @@ export function UploadModal({
                             prev.map((s) => (s.key === slot.key ? {...s, categoryId: val} : s)),
                           );
                         }}
-                        className="w-[125px] h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.1] text-[11px] text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
+                        className="w-[115px] h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.1] text-[11px] text-slate-200 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
                       >
                         {categories.map((cat) => (
                           <option key={cat.id} value={cat.id}>
@@ -1064,6 +1153,24 @@ export function UploadModal({
                           </option>
                         ))}
                       </select>
+
+                      <input
+                        type="number"
+                        step="0.1"
+                        min="0"
+                        dir="ltr"
+                        disabled={urlSubmitting || slot.status === 'saved'}
+                        value={slot.coverTime}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setUrlSlots((prev) =>
+                            prev.map((s) => (s.key === slot.key ? {...s, coverTime: val} : s)),
+                          );
+                        }}
+                        placeholder="تلقائي"
+                        title="ثانية الواجهة من مدة الفيديو"
+                        className="w-16 h-8 px-2 rounded-md bg-[#0A101B] border border-white/[0.1] text-[11px] font-code text-white placeholder-slate-500 focus:outline-none focus:border-[#2DD4BF]/60 disabled:opacity-65"
+                      />
 
                       {slot.status === 'saved' ? (
                         <span
@@ -1105,7 +1212,7 @@ export function UploadModal({
             <div className="px-6 py-4 bg-[#070B14] border-t border-white/[0.08] flex flex-wrap items-center justify-between gap-3">
               <div className="text-xs text-slate-400">
                 {urlSubmitting
-                  ? `جاري استخراج الصور والمدة وحفظ ${filledUrlSlots.length} هدية...`
+                  ? `جاري فحص المدة وحفظ ${filledUrlSlots.length} هدية عبر الروابط...`
                   : savedUrlCount > 0 && filledUrlSlots.length === 0
                     ? `تم حفظ ${savedUrlCount} هدية بالروابط بنجاح`
                     : `خانات معروضة: ${urlSlots.length} / ${MAX_URL_SLOTS} · جاهز للحفظ: ${filledUrlSlots.length}`}
@@ -1116,7 +1223,7 @@ export function UploadModal({
                   <button
                     type="button"
                     disabled={urlSubmitting}
-                    onClick={() => setUrlSlots(createUrlSlots(10, urlCategoryId))}
+                    onClick={() => setUrlSlots(createUrlSlots(10, urlCategoryId, urlCoverTimeInput))}
                     className="h-10 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-xs font-medium text-[#5EEAD4] cursor-pointer"
                   >
                     دفعة جديدة

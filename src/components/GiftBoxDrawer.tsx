@@ -11,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useState} from 'react';
-import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
 import type {AppLanguage, Gift} from '../types/gift';
 import {
   downloadGiftMp4,
@@ -20,21 +19,17 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard} from '../utils/media';
+import {VideoFrameCover} from './VideoFrameCover';
 
 const WHATSAPP_PHONE = '201027633072';
 
 function GiftDrawerThumb({gift}: {gift: Gift}) {
-  const {src, failed, handleError} = useGiftThumbnail(gift);
-  if (!src || failed) return <Film className="w-4 h-4 text-slate-500" />;
   return (
-    <img
-      src={src}
-      alt={gift.name}
-      draggable={false}
-      referrerPolicy="no-referrer"
-      onContextMenu={(e) => e.preventDefault()}
-      onError={handleError}
-      className="w-full h-full object-cover select-none pointer-events-none"
+    <VideoFrameCover
+      gift={gift}
+      lazy
+      className="w-full h-full object-cover"
+      fallback={<Film className="w-4 h-4 text-slate-500" />}
     />
   );
 }

@@ -1,17 +1,58 @@
-import type {Gift} from '../types/gift';
-
 export interface ExtractedVideoInfo {
   duration: number;
   width: number;
   height: number;
   playable: boolean;
-  thumbnailBlob: Blob | null;
-  thumbnailPreviewUrl: string | null;
 }
 
 /**
- * Extracts duration, dimensions, playability, and a JPEG thumbnail from a local MP4 File
- * using an offscreen video element + canvas. Never rejects — falls back cleanly.
+ * Computes the timestamp (in seconds) within a video to display as the paused outer cover.
+ * Uses explicit coverTime when provided, otherwise picks a smart midpoint frame (~45% of duration).
+ */
+export function computeGiftCoverTime(
+  duration?: number | null,
+  explicitCoverTime?: number | null,
+): number {
+  const safeDuration =
+    typeof duration === 'number' && Number.isFinite(duration) && duration > 0 ? duration : 0;
+
+  if (
+    typeof explicitCoverTime === 'number' &&
+    Number.isFinite(explicitCoverTime) &&
+    explicitCoverTime > 0
+  ) {
+    if (safeDuration > 0.25) {
+      return Number(
+        Math.min(explicitCoverTime, Math.max(0.05, safeDuration - 0.12)).toFixed(2),
+      );
+    }
+    return Number(explicitCoverTime.toFixed(2));
+  }
+
+  if (safeDuration > 2.0) {
+    return Number(Math.min(Math.max(safeDuration * 0.45, 1.8), 4.5).toFixed(2));
+  }
+  if (safeDuration > 0.6) {
+    return Number((safeDuration * 0.45).toFixed(2));
+  }
+  if (safeDuration > 0) {
+    return Number(Math.max(0.05, safeDuration * 0.35).toFixed(2));
+  }
+  return 1.2;
+}
+
+export function parseCoverTimeInput(raw: string | number | null | undefined): number | undefined {
+  if (raw === null || raw === undefined) return undefined;
+  const str = typeof raw === 'string' ? raw.trim() : String(raw);
+  if (!str) return undefined;
+  const num = Number(str);
+  if (!Number.isFinite(num) || num <= 0 || num >= 36000) return undefined;
+  return Number(num.toFixed(2));
+}
+
+/**
+ * Extracts duration, dimensions, and playability from a local MP4 File
+ * without generating or storing any JPEG thumbnail images.
  */
 export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
   return new Promise((resolve) => {
@@ -20,7 +61,6 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
-    video.crossOrigin = 'anonymous';
 
     let settled = false;
     const finish = (info: ExtractedVideoInfo) => {
@@ -43,89 +83,23 @@ export function extractVideoMetadata(file: File): Promise<ExtractedVideoInfo> {
         width,
         height,
         playable: width > 0 && height > 0 && duration > 0,
-        thumbnailBlob: null,
-        thumbnailPreviewUrl: null,
       });
     }, 6000);
 
-    const captureFrame = () => {
+    video.onloadedmetadata = () => {
       const duration = Number.isFinite(video.duration) ? video.duration : 0;
       const width = video.videoWidth || 0;
       const height = video.videoHeight || 0;
-      const isPlayable = width > 0 && height > 0 && duration > 0;
-
-      if (!isPlayable) {
-        finish({
-          duration,
-          width,
-          height,
-          playable: false,
-          thumbnailBlob: null,
-          thumbnailPreviewUrl: null,
-        });
-        return;
-      }
-
-      try {
-        const maxDim = 480;
-        const scale = Math.min(1, maxDim / Math.max(width, height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(width * scale));
-        canvas.height = Math.max(1, Math.round(height * scale));
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
-          return;
-        }
-        ctx.fillStyle = '#080A0F';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) {
-              finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
-              return;
-            }
-            const previewUrl = URL.createObjectURL(blob);
-            finish({
-              duration,
-              width,
-              height,
-              playable: true,
-              thumbnailBlob: blob,
-              thumbnailPreviewUrl: previewUrl,
-            });
-          },
-          'image/jpeg',
-          0.84,
-        );
-      } catch {
-        finish({duration, width, height, playable: true, thumbnailBlob: null, thumbnailPreviewUrl: null});
-      }
-    };
-
-    video.onloadedmetadata = () => {
-      const duration = Number.isFinite(video.duration) ? video.duration : 0;
-      const seekTarget =
-        duration > 2.0
-          ? Math.min(Math.max(duration * 0.45, 2.2), 5.0)
-          : duration > 0.6
-            ? duration * 0.45
-            : 0.05;
-      try {
-        video.currentTime = Math.min(seekTarget, Math.max(0, duration - 0.05));
-      } catch {
-        captureFrame();
-      }
-    };
-
-    video.onseeked = () => {
-      captureFrame();
+      finish({
+        duration,
+        width,
+        height,
+        playable: width > 0 && height > 0 && duration > 0,
+      });
     };
 
     video.onerror = () => {
-      finish({duration: 0, width: 0, height: 0, playable: false, thumbnailBlob: null, thumbnailPreviewUrl: null});
+      finish({duration: 0, width: 0, height: 0, playable: false});
     };
 
     video.src = objectUrl;
@@ -188,65 +162,3 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     return false;
   }
 }
-
-export function getGiftThumbnailSrc(
-  gift: Pick<Gift, 'thumbnailUrl' | 'updatedAt' | 'mergedAt'> | null | undefined,
-): string {
-  const raw = gift?.thumbnailUrl || '';
-  if (!raw) return '';
-  if (!raw.startsWith('/') || raw.includes('?')) return raw;
-  const tag = gift?.updatedAt || gift?.mergedAt;
-  return tag ? `${raw}?v=${encodeURIComponent(tag)}` : raw;
-}
-
-const packedDataUrlCache = new Map<string, string>();
-let thumbIndexPromise: Promise<Record<string, number>> | null = null;
-const thumbPackPromises = new Map<number, Promise<void>>();
-
-function loadThumbIndex(): Promise<Record<string, number>> {
-  if (!thumbIndexPromise) {
-    thumbIndexPromise = fetch('/thumbs/index.json')
-      .then((res) => {
-        const ct = res.headers.get('content-type') || '';
-        return res.ok && ct.includes('application/json')
-          ? (res.json() as Promise<Record<string, number>>)
-          : {};
-      })
-      .catch(() => ({}));
-  }
-  return thumbIndexPromise;
-}
-
-function loadThumbPack(packNum: number): Promise<void> {
-  const existing = thumbPackPromises.get(packNum);
-  if (existing) return existing;
-  const promise = fetch(`/thumbs/pack-${packNum}.json`)
-    .then((res) => {
-      const ct = res.headers.get('content-type') || '';
-      return res.ok && ct.includes('application/json')
-        ? (res.json() as Promise<Record<string, string>>)
-        : {};
-    })
-    .then((entries) => {
-      for (const [id, b64] of Object.entries(entries)) {
-        if (typeof b64 === 'string' && b64.length > 0) {
-          packedDataUrlCache.set(id, `data:image/jpeg;base64,${b64}`);
-        }
-      }
-    })
-    .catch(() => {});
-  thumbPackPromises.set(packNum, promise);
-  return promise;
-}
-
-export async function resolvePackedThumbDataUrl(giftId: string): Promise<string | null> {
-  if (!giftId) return null;
-  const cached = packedDataUrlCache.get(giftId);
-  if (cached) return cached;
-  const index = await loadThumbIndex();
-  const packNum = index[giftId];
-  if (!packNum) return null;
-  await loadThumbPack(packNum);
-  return packedDataUrlCache.get(giftId) ?? null;
-}
-

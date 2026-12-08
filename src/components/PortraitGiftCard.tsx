@@ -1,8 +1,7 @@
 import {Check, Film, Play} from 'lucide-react';
-import {useEffect, useState} from 'react';
-import {useGiftThumbnail} from '../hooks/useGiftThumbnail';
-import {useResilientVideo} from '../hooks/useResilientVideo';
+import {useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
+import {VideoFrameCover} from './VideoFrameCover';
 
 interface PortraitGiftCardProps {
   gift: Gift;
@@ -25,26 +24,6 @@ export function PortraitGiftCard({
 }: PortraitGiftCardProps) {
   const isAr = lang === 'ar';
   const [hovered, setHovered] = useState(false);
-  const [videoReady, setVideoReady] = useState(false);
-
-  const {
-    src: resolvedThumbSrc,
-    failed: thumbFailed,
-    handleError: handleThumbError,
-  } = useGiftThumbnail(gift);
-
-  const {
-    activeSrc,
-    failed: videoFailed,
-    handleVideoError,
-  } = useResilientVideo({gift, enabled: hovered});
-
-  useEffect(() => {
-    setVideoReady(false);
-  }, [gift.id, activeSrc]);
-
-  const canPlayHoverVideo = hovered && !videoFailed && Boolean(activeSrc);
-  const showHoverVideo = canPlayHoverVideo && videoReady;
 
   const durationText =
     gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
@@ -52,17 +31,14 @@ export function PortraitGiftCard({
   return (
     <article
       onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => {
-        setHovered(false);
-        setVideoReady(false);
-      }}
+      onMouseLeave={() => setHovered(false)}
       className={`group flex flex-col rounded-lg sm:rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
           : 'border-white/[0.08] hover:border-[#2DD4BF]/40'
       } ${compact ? 'w-[calc((100%-18px)/4)] min-w-[78px] sm:w-[205px] shrink-0' : 'w-full'}`}
     >
-      {/* Tall Vertical 9:14 Media Viewport matching reference video */}
+      {/* Tall Vertical 9:14 Media Viewport — paused directly on a video frame from gift.videoUrl */}
       <div
         role="button"
         tabIndex={0}
@@ -77,72 +53,23 @@ export function PortraitGiftCard({
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
         className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] select-none"
       >
-        {/* Thumbnail Image */}
-        {resolvedThumbSrc && !thumbFailed ? (
-          <img
-            src={resolvedThumbSrc}
-            alt={gift.name}
-            loading="lazy"
-            draggable={false}
-            referrerPolicy="no-referrer"
-            onContextMenu={(e) => e.preventDefault()}
-            onDragStart={(e) => e.preventDefault()}
-            onError={handleThumbError}
-            className={`w-full h-full object-cover pointer-events-none select-none transition-opacity duration-200 ${
-              showHoverVideo ? 'opacity-0' : 'opacity-100'
-            }`}
-          />
-        ) : gift.videoUrl ? (
-          <video
-            src={`${gift.videoUrl}#t=0.5`}
-            muted
-            playsInline
-            preload="metadata"
-            controlsList="nodownload noplaybackrate"
-            disablePictureInPicture
-            onContextMenu={(e) => e.preventDefault()}
-            onDragStart={(e) => e.preventDefault()}
-            className={`w-full h-full object-cover bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
-              showHoverVideo ? 'opacity-0' : 'opacity-100'
-            }`}
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">
-            <div className="w-11 h-11 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-2.5">
-              <Play className="w-4 h-4 fill-current mr-0.5" />
+        <VideoFrameCover
+          gift={gift}
+          playing={hovered}
+          lazy
+          className="w-full h-full object-cover"
+          fallback={
+            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">
+              <div className="w-11 h-11 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-2.5">
+                <Play className="w-4 h-4 fill-current mr-0.5" />
+              </div>
+              <Film className="w-4 h-4 text-slate-600 mb-1" />
+              <span className="font-code text-[10px] text-slate-400" dir="ltr">
+                {gift.id}
+              </span>
             </div>
-            <Film className="w-4 h-4 text-slate-600 mb-1" />
-            <span className="font-code text-[10px] text-slate-400" dir="ltr">
-              {gift.id}
-            </span>
-          </div>
-        )}
-
-        {/* Lazy Single-Card Video on Hover (never plays all videos at once) */}
-        {canPlayHoverVideo && activeSrc && (
-          <video
-            key={`${gift.id}-${activeSrc}`}
-            src={activeSrc}
-            autoPlay
-            muted
-            loop
-            playsInline
-            preload="metadata"
-            controlsList="nodownload noplaybackrate"
-            disablePictureInPicture
-            onContextMenu={(e) => e.preventDefault()}
-            onDragStart={(e) => e.preventDefault()}
-            onLoadedData={() => setVideoReady(true)}
-            onCanPlay={() => setVideoReady(true)}
-            onError={() => {
-              setVideoReady(false);
-              handleVideoError();
-            }}
-            className={`absolute inset-0 w-full h-full object-cover bg-[#04070D] pointer-events-none select-none transition-opacity duration-200 ${
-              videoReady ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
-        )}
+          }
+        />
 
         {/* Subtle Top Header Brand Watermark inside Card Frame */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-10 sm:h-14 bg-gradient-to-b from-black/70 to-transparent px-1.5 sm:px-3 pt-1.5 sm:pt-2.5 flex items-start justify-between">
@@ -151,7 +78,7 @@ export function PortraitGiftCard({
           </span>
         </div>
 
-        {/* Center Play Circle Affordance matching 00:01–00:04 */}
+        {/* Center Play Circle Affordance */}
         <div
           className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ${
             hovered ? 'opacity-100' : 'opacity-0'
@@ -203,7 +130,6 @@ export function PortraitGiftCard({
           </span>
         </div>
 
-        {/* Action Button matching Request -> Added ✓ */}
         <button
           type="button"
           onClick={() => onToggleBox(gift)}

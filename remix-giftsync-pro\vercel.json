@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/((?!api/|assets/|gifts/|thumbnails/|thumbs/|gifts-manifest\\.json).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

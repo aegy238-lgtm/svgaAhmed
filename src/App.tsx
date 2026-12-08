@@ -373,7 +373,7 @@ export default function App() {
 
   const handleUpdateGift = async (
     id: string,
-    payload: {name?: string; categoryId?: string; featured?: boolean},
+    payload: {name?: string; categoryId?: string; featured?: boolean; coverTime?: number | null},
   ) => {
     try {
       const res = await updateGift(id, payload);
