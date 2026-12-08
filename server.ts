@@ -2,6 +2,7 @@ import {spawn, spawnSync} from 'child_process';
 import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
+import http from 'http';
 import multer from 'multer';
 import path from 'path';
 import {Readable} from 'stream';
@@ -42,9 +43,11 @@ const HAS_FFMPEG = (() => {
 })();
 
 const PUBLIC_DIR = path.resolve(ROOT_DIR, 'public');
+const PUBLIC_COVERS_DIR = path.resolve(PUBLIC_DIR, 'covers');
 const MERGED_GIFTS_DIR = path.resolve(PUBLIC_DIR, 'gifts');
 const PUBLIC_MANIFEST_PATH = path.resolve(PUBLIC_DIR, 'gifts-manifest.json');
 const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
+const DIST_COVERS_DIR = path.resolve(DIST_DIR, 'covers');
 const DIST_GIFTS_DIR = path.resolve(DIST_DIR, 'gifts');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_EMBEDDED_TS_PATH = path.resolve(SRC_DATA_DIR, 'embeddedGifts.ts');
@@ -927,7 +930,21 @@ async function startServer() {
   }
 
   const app = express();
+  const httpServer = http.createServer(app);
   app.use(express.json({limit: '10mb'}));
+
+  const staticCoverOpts = {
+    maxAge: '365d',
+    immutable: true,
+    setHeaders: (res: express.Response) => {
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    },
+  };
+  app.use('/covers', express.static(PUBLIC_COVERS_DIR, staticCoverOpts));
+  app.use('/covers', express.static(DIST_COVERS_DIR, staticCoverOpts));
 
   const upload = multer({
     storage: multer.diskStorage({
@@ -1081,6 +1098,8 @@ async function startServer() {
       }
     }
     try {
+      safeUnlink(path.resolve(PUBLIC_COVERS_DIR, `${id}.webp`));
+      safeUnlink(path.resolve(DIST_COVERS_DIR, `${id}.webp`));
       if (fs.existsSync(COVERS_DIR)) {
         for (const f of fs.readdirSync(COVERS_DIR)) {
           if (f === `${id}.webp` || f.startsWith(`${id}_`)) {
@@ -1143,7 +1162,11 @@ async function startServer() {
     });
   }
 
-  async function generateGiftCoverWebp(id: string, requestedTime?: number): Promise<Buffer | null> {
+  async function generateGiftCoverWebp(
+    id: string,
+    requestedTime?: number,
+    syncPublicCover = false,
+  ): Promise<Buffer | null> {
     if (!HAS_FFMPEG) return null;
     const tSec =
       typeof requestedTime === 'number' && Number.isFinite(requestedTime) && requestedTime > 0
@@ -1153,6 +1176,23 @@ async function startServer() {
 
     const ramHit = COVER_RAM_CACHE.get(cacheKey);
     if (ramHit) return ramHit;
+
+    if (tSec === 0 && !syncPublicCover) {
+      for (const staticDir of [PUBLIC_COVERS_DIR, DIST_COVERS_DIR]) {
+        const staticPath = path.resolve(staticDir, `${id}.webp`);
+        try {
+          if (fs.existsSync(staticPath)) {
+            const buf = fs.readFileSync(staticPath);
+            if (buf.length >= 400) {
+              rememberCoverInRam(cacheKey, buf);
+              return buf;
+            }
+          }
+        } catch {
+          // Fall through
+        }
+      }
+    }
 
     const diskPath = path.resolve(COVERS_DIR, `${cacheKey}.webp`);
     try {
@@ -1308,6 +1348,13 @@ async function startServer() {
           const tmp = `${diskPath}.${process.pid}.${Date.now()}.tmp`;
           fs.writeFileSync(tmp, webp);
           fs.renameSync(tmp, diskPath);
+          if (canWriteDiskState() && (tSec === 0 || syncPublicCover)) {
+            fs.mkdirSync(PUBLIC_COVERS_DIR, {recursive: true});
+            const pubPath = path.resolve(PUBLIC_COVERS_DIR, `${id}.webp`);
+            const pubTmp = `${pubPath}.${process.pid}.${Date.now()}.tmp`;
+            fs.writeFileSync(pubTmp, webp);
+            fs.renameSync(pubTmp, pubPath);
+          }
         } catch {
           // Ignore disk cache errors
         }
@@ -2054,7 +2101,10 @@ async function startServer() {
 
     gift.updatedAt = new Date().toISOString();
     saveLibrary(lib);
-    invalidateGiftCoverCache(gift.id);
+    if (req.body?.coverTime !== undefined) {
+      invalidateGiftCoverCache(gift.id);
+      void generateGiftCoverWebp(gift.id, gift.coverTime, true);
+    }
 
     if (gift.merged) {
       const manifest = readManifest();
@@ -2125,6 +2175,8 @@ async function startServer() {
     clearDirectoryFiles(MERGED_GIFTS_DIR);
     clearDirectoryFiles(DIST_GIFTS_DIR);
     clearDirectoryFiles(COVERS_DIR);
+    clearDirectoryFiles(PUBLIC_COVERS_DIR);
+    clearDirectoryFiles(DIST_COVERS_DIR);
     COVER_RAM_CACHE.clear();
     STREAM_HEAD_CACHE.clear();
 
@@ -3368,7 +3420,11 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   if (!isProd) {
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        hmr: {server: httpServer},
+        ws: {server: httpServer},
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -3468,7 +3524,7 @@ async function startServer() {
     });
   }
 
-  // Non-blocking startup warmer for the newest 24 showcase gifts so first users get instant 7ms stream start
+  // Non-blocking startup warmer for top 12 showcase gifts so first users get instant 7ms stream start
   const scheduleStartupStreamPrewarm = () => {
     setTimeout(() => {
       void (async () => {
@@ -3477,7 +3533,7 @@ async function startServer() {
           const featured = lib.gifts.filter((g) => g.featured);
           const targets = [...featured, ...lib.gifts]
             .filter((g, idx, arr) => arr.findIndex((x) => x.id === g.id) === idx)
-            .slice(0, 24);
+            .slice(0, 12);
           const CHUNK = 4;
           for (let i = 0; i < targets.length; i += CHUNK) {
             await Promise.all(
@@ -3506,9 +3562,6 @@ async function startServer() {
                 } catch {
                   // Ignore single prewarm failure
                 }
-                if (HAS_FFMPEG) {
-                  void generateGiftCoverWebp(g.id, g.coverTime);
-                }
               }),
             );
           }
@@ -3520,7 +3573,7 @@ async function startServer() {
   };
 
   const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`AHMED GIFT LIBRARY server running on http://0.0.0.0:${PORT}`);
     scheduleStartupStreamPrewarm();
   });

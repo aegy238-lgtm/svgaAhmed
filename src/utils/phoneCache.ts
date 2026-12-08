@@ -22,6 +22,7 @@ function purgeLegacyCoverCacheOnce(): void {
   if (cleanedLegacyCoverCache || typeof caches === 'undefined') return;
   cleanedLegacyCoverCache = true;
   void caches.delete(LEGACY_COVER_CACHE_NAME).catch(() => {});
+  void caches.delete('ahmed-gifts-server-covers-v1').catch(() => {});
 }
 
 function isKnownBackendHost(): boolean {
@@ -110,6 +111,10 @@ export function probeCoverProxySupport(sampleGiftId = 'GIFT_000001'): Promise<bo
 
 export function getSameOriginStreamUrl(giftId: string): string {
   return `/api/stream/${encodeURIComponent(giftId)}`;
+}
+
+export function getStaticCoverUrl(gift: Pick<Gift, 'id'>): string {
+  return `/covers/${encodeURIComponent(gift.id)}.webp`;
 }
 
 export function getSameOriginCoverUrl(gift: Pick<Gift, 'id' | 'coverTime'>): string {
@@ -461,10 +466,14 @@ let didScheduleInitialPrewarm = false;
  * Quietly caches the top featured/newest gifts (Hero & top Visual Picks) into CacheStorage
  * after initial page paint so opening them plays instantaneously (0ms).
  */
-export function prewarmInitialGiftsInBackground(gifts: Gift[], maxCount = 4): void {
+export function prewarmInitialGiftsInBackground(gifts: Gift[], maxCount = 2): void {
   if (didScheduleInitialPrewarm || !gifts || gifts.length === 0) return;
   if (typeof caches === 'undefined' || isDataSaverEnabled()) return;
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (typeof navigator !== 'undefined') {
+    if (navigator.onLine === false) return;
+    const conn = (navigator as Navigator & {connection?: {effectiveType?: string}}).connection;
+    if (conn?.effectiveType === '2g' || conn?.effectiveType === '3g') return;
+  }
   didScheduleInitialPrewarm = true;
 
   const featured = gifts.filter((g) => g.featured);
@@ -491,11 +500,13 @@ export function prewarmInitialGiftsInBackground(gifts: Gift[], maxCount = 4): vo
     const win = window as Window & {
       requestIdleCallback?: (cb: () => void, opts?: {timeout: number}) => number;
     };
-    if (typeof win.requestIdleCallback === 'function') {
-      win.requestIdleCallback(runPrewarm, {timeout: 2200});
-    } else {
-      window.setTimeout(runPrewarm, 1400);
-    }
+    window.setTimeout(() => {
+      if (typeof win.requestIdleCallback === 'function') {
+        win.requestIdleCallback(runPrewarm, {timeout: 3000});
+      } else {
+        runPrewarm();
+      }
+    }, 3200);
   }
 }
 

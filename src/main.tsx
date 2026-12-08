@@ -5,13 +5,27 @@ import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let swRegistration: ServiceWorkerRegistration | undefined;
+  const hadController = Boolean(navigator.serviceWorker.controller);
 
   registerSW({
     immediate: true,
     onRegisteredSW(_swUrl, registration) {
       swRegistration = registration;
+      void registration?.update().catch(() => {});
     },
   });
+
+  if (hadController) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      try {
+        if (sessionStorage.getItem('ahmed_sw_reloaded_v2')) return;
+        sessionStorage.setItem('ahmed_sw_reloaded_v2', '1');
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      window.location.reload();
+    });
+  }
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {

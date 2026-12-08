@@ -116,7 +116,7 @@ function withStaticHeaders(response: Response, pathname: string): Response {
   const headers = new Headers(response.headers);
   headers.set('X-Content-Type-Options', 'nosniff');
 
-  if (pathname.startsWith('/assets/')) {
+  if (pathname.startsWith('/assets/') || pathname.startsWith('/covers/')) {
     headers.set('Cache-Control', 'public, max-age=31536000, immutable');
   } else if (pathname.startsWith('/gifts/')) {
     headers.set('Cache-Control', 'public, max-age=604800');
@@ -157,6 +157,15 @@ export default {
     }
 
     if (pathname.startsWith('/api/')) {
+      const coverMatch = pathname.match(/^\/api\/cover\/(GIFT_\d{6,})$/);
+      if (coverMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+        const giftId = coverMatch[1];
+        const staticRes = await env.ASSETS.fetch(
+          new Request(new URL(`/covers/${giftId}.webp`, request.url), {method: request.method}),
+        );
+        return withStaticHeaders(staticRes, `/covers/${giftId}.webp`);
+      }
+
       const streamMatch = pathname.match(/^\/api\/stream\/(GIFT_\d{6,})$/);
       if (streamMatch && (request.method === 'GET' || request.method === 'HEAD')) {
         const giftId = streamMatch[1];

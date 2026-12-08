@@ -1,7 +1,7 @@
 import {Film, Play, Plus} from 'lucide-react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {getPreferredPlayUrl} from '../utils/phoneCache';
+import {getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
 import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
 
@@ -211,6 +211,7 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
+                        poster={getStaticCoverUrl(centerGift)}
                         autoPlay
                         muted
                         loop

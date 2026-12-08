@@ -51,8 +51,6 @@ export function PortraitGiftCard({
       <div
         role="button"
         tabIndex={0}
-        onPointerDown={handleWarmVideo}
-        onTouchStart={handleWarmVideo}
         onFocus={handleWarmVideo}
         onClick={() => onOpenPreview(gift)}
         onKeyDown={(e) => {
@@ -63,12 +61,12 @@ export function PortraitGiftCard({
         }}
         onContextMenu={(e) => e.preventDefault()}
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
-        className="relative aspect-[9/14] w-full bg-[#04070D] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] select-none"
+        className="relative aspect-[9/14] w-full bg-[#0B1525] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] select-none"
       >
         <VideoFrameCover
           gift={gift}
           playing={hovered}
-          lazy
+          lazy={!compact}
           className="w-full h-full object-cover"
           fallback={
             <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">

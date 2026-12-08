@@ -24,7 +24,7 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
-import {cacheGiftVideoInBackground, getPreferredPlayUrl} from '../utils/phoneCache';
+import {cacheGiftVideoInBackground, getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
 import {setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
@@ -296,7 +296,12 @@ export function PhoneLightboxModal({
                 <>
                   {!isVideoReady && (
                     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#04070D] pointer-events-none">
-                      <div className="flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
+                      <img
+                        src={getStaticCoverUrl(gift)}
+                        alt=""
+                        className="absolute inset-0 w-full h-full object-contain opacity-65"
+                      />
+                      <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
                         <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
                         <span className="text-[11px] font-medium text-slate-200">
                           {isAr ? 'جاري تشغيل الهدية...' : 'Starting playback...'}
@@ -308,6 +313,7 @@ export function PhoneLightboxModal({
                     ref={videoRef}
                     key={`${gift.id}-${activeSrc}`}
                     src={activeSrc}
+                    poster={getStaticCoverUrl(gift)}
                     autoPlay
                     loop
                     muted={isMuted}

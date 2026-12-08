@@ -57,7 +57,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['gifts/**', 'assets/aistudio/**'],
+          globIgnores: ['gifts/**', 'assets/aistudio/**', 'covers/**'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
@@ -139,10 +139,24 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/covers\/GIFT_\d{6,}\.webp(?:\?.*)?$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ahmed-gifts-static-covers-v1',
+                expiration: {
+                  maxEntries: 1200,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
               urlPattern: /\/api\/cover\/GIFT_\d{6,}/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'ahmed-gifts-server-covers-v1',
+                cacheName: 'ahmed-gifts-server-covers-v2',
                 expiration: {
                   maxEntries: 600,
                   maxAgeSeconds: 60 * 60 * 24 * 90,
