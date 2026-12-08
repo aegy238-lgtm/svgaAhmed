@@ -1,7 +1,15 @@
 import {createDefaultCategories} from '../data/defaultCategories';
 import {EMBEDDED_GIFTS} from '../data/embeddedGifts';
+import bakedFolders from '../data/folders.json';
 import mediaConfig from '../data/mediaConfig.json';
-import type {Category, Gift, LibraryData, MediaConfig, MergedGiftEntry} from '../types/gift';
+import type {
+  Category,
+  Gift,
+  LibraryData,
+  MediaConfig,
+  MergedGiftEntry,
+  ResourceFolderLink,
+} from '../types/gift';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
@@ -61,6 +69,8 @@ function buildBakedFallbackLibrary(): LibraryData {
     })
     .reverse();
 
+  const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
+
   return {
     isDevMode: false,
     nextSequence: gifts.length + 1,
@@ -68,6 +78,7 @@ function buildBakedFallbackLibrary(): LibraryData {
     categories: FALLBACK_CATEGORIES,
     gifts,
     manifest: [],
+    folders,
     stats: {
       totalGifts: gifts.length,
       mergedGifts: gifts.length,
@@ -141,6 +152,10 @@ export async function fetchLibrary(): Promise<LibraryData> {
           fallbackVideoUrl: gift.fallbackVideoUrl,
         };
       });
+    }
+
+    if (!Array.isArray(data.folders)) {
+      data.folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
     }
 
     return data;
@@ -391,6 +406,44 @@ export async function importBackupJson(payload: unknown): Promise<{
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function createFolderLink(payload: {
+  title: string;
+  url: string;
+  previewUrl?: string;
+  description?: string;
+}): Promise<{message: string; folder: ResourceFolderLink}> {
+  const res = await fetch('/api/folders', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function updateFolderLink(
+  id: string,
+  payload: {
+    title?: string;
+    url?: string;
+    previewUrl?: string;
+    description?: string;
+  },
+): Promise<{message: string; folder: ResourceFolderLink}> {
+  const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload),
+  });
+  return parseJsonResponse(res);
+}
+
+export async function deleteFolderLink(id: string): Promise<{message: string}> {
+  const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   });
   return parseJsonResponse(res);
 }

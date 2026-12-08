@@ -1,7 +1,8 @@
 import {createDefaultCategories} from './src/data/defaultCategories.ts';
+import bakedFolders from './src/data/folders.json';
 import bakedManifest from './src/data/gifts.json';
 import mediaConfig from './src/data/mediaConfig.json';
-import type {Gift, MergedGiftEntry} from './src/types/gift.ts';
+import type {Gift, MergedGiftEntry, ResourceFolderLink} from './src/types/gift.ts';
 
 interface AssetsFetcher {
   fetch(input: Request | string, init?: RequestInit): Promise<Response>;
@@ -70,6 +71,8 @@ function buildWorkerLibraryPayload() {
     })
     .reverse();
 
+  const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
+
   return {
     isDevMode: false,
     nextSequence: gifts.length + 1,
@@ -77,6 +80,7 @@ function buildWorkerLibraryPayload() {
     categories,
     gifts,
     manifest: [],
+    folders,
     stats: {
       totalGifts: gifts.length,
       mergedGifts: gifts.length,
@@ -133,9 +137,48 @@ export default {
     }
 
     if (pathname.startsWith('/api/')) {
+      const downloadMatch = pathname.match(/^\/api\/gifts\/(GIFT_\d{6,})\/download$/);
+      if (downloadMatch && (request.method === 'GET' || request.method === 'HEAD')) {
+        const giftId = downloadMatch[1];
+        const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
+        const entry = entries.find((m) => m.id === giftId);
+        if (!entry) {
+          return new Response(JSON.stringify({error: 'ملف الفيديو غير موجود'}), {
+            status: 404,
+            headers: JSON_HEADERS,
+          });
+        }
+        const cdnBaseUrl =
+          typeof (mediaConfig as {cdnBaseUrl?: string})?.cdnBaseUrl === 'string'
+            ? (mediaConfig as {cdnBaseUrl: string}).cdnBaseUrl.trim().replace(/\/+$/, '')
+            : '';
+        const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
+        const localPath = entry.file || `/gifts/${giftId}.mp4`;
+        const targetUrl = isExternal ? entry.file : resolveCdnUrl(localPath, cdnBaseUrl);
+        const upstream =
+          isExternal || /^https?:\/\//i.test(targetUrl)
+            ? await fetch(targetUrl, {headers: {'User-Agent': 'Mozilla/5.0'}})
+            : await env.ASSETS.fetch(new Request(new URL(targetUrl, request.url)));
+        if (!upstream.ok) {
+          return new Response(JSON.stringify({error: 'تعذر تحميل ملف الفيديو'}), {
+            status: 502,
+            headers: JSON_HEADERS,
+          });
+        }
+        const headers = new Headers(upstream.headers);
+        headers.set('Content-Type', 'video/mp4');
+        headers.set('Content-Disposition', `attachment; filename="${giftId}.mp4"`);
+        headers.set('X-Content-Type-Options', 'nosniff');
+        return new Response(request.method === 'HEAD' ? null : upstream.body, {
+          status: 200,
+          headers,
+        });
+      }
+
       const isWriteOrAdminRoute =
         pathname.startsWith('/api/gifts') ||
         pathname.startsWith('/api/categories') ||
+        pathname.startsWith('/api/folders') ||
         pathname.startsWith('/api/backup') ||
         pathname.startsWith('/api/media-config') ||
         pathname.startsWith('/api/project') ||

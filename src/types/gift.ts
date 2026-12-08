@@ -60,6 +60,15 @@ export interface MediaConfig {
   cdnBaseUrl: string;
 }
 
+export interface ResourceFolderLink {
+  id: string;
+  title: string;
+  url: string;
+  previewUrl?: string;
+  description?: string;
+  createdAt: string;
+}
+
 export interface LibraryData {
   isDevMode: boolean;
   nextSequence: number;
@@ -67,6 +76,7 @@ export interface LibraryData {
   categories: Category[];
   gifts: Gift[];
   manifest: MergedGiftEntry[];
+  folders?: ResourceFolderLink[];
   stats: {
     totalGifts: number;
     mergedGifts: number;

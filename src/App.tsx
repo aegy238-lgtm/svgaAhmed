@@ -2,6 +2,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crown,
+  FolderDown,
   Gift as GiftIcon,
   Globe,
   LayoutDashboard,
@@ -11,8 +12,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
+import {FoldersMenuModal} from './components/FoldersMenuModal';
 import {GiftBoxDrawer} from './components/GiftBoxDrawer';
 import {HeroSection} from './components/HeroSection';
+import {IdSearchDownloadModal} from './components/IdSearchDownloadModal';
 import {PhoneLightboxModal} from './components/PhoneLightboxModal';
 import {PortraitGiftCard} from './components/PortraitGiftCard';
 import {ShowcaseSidebar} from './components/ShowcaseSidebar';
@@ -40,7 +43,9 @@ import type {
 import {
   atomicDeleteAllGifts,
   createCategory,
+  createFolderLink,
   deleteCategory,
+  deleteFolderLink,
   deleteGift,
   fetchLibrary,
   importBackupJson,
@@ -48,6 +53,7 @@ import {
   mergeGiftToCode,
   renameCategory,
   unmergeGiftFromCode,
+  updateFolderLink,
   updateGift,
 } from './utils/api';
 
@@ -87,6 +93,11 @@ export default function App() {
     }
   });
   const [giftBoxOpen, setGiftBoxOpen] = useState(false);
+  const [idSearchOpen, setIdSearchOpen] = useState(false);
+  const [foldersModalOpen, setFoldersModalOpen] = useState(false);
+  const [dashboardTab, setDashboardTab] = useState<
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest'
+  >('gifts');
 
   // Phone Lightbox Carousel State
   const [lightboxList, setLightboxList] = useState<Gift[]>([]);
@@ -213,6 +224,7 @@ export default function App() {
   const categories = library?.categories ?? [];
   const gifts = library?.gifts ?? [];
   const manifest = library?.manifest ?? [];
+  const folders = library?.folders ?? [];
 
   const categoryMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -463,6 +475,49 @@ export default function App() {
     }
   };
 
+  const handleAddFolder = async (payload: {
+    title: string;
+    url: string;
+    previewUrl?: string;
+    description?: string;
+  }) => {
+    try {
+      const res = await createFolderLink(payload);
+      await refreshLibrary();
+      notify('success', res.message);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'تعذر إضافة الفولدر');
+    }
+  };
+
+  const handleUpdateFolder = async (
+    id: string,
+    payload: {
+      title?: string;
+      url?: string;
+      previewUrl?: string;
+      description?: string;
+    },
+  ) => {
+    try {
+      const res = await updateFolderLink(id, payload);
+      await refreshLibrary();
+      notify('success', res.message);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'تعذر تعديل الفولدر');
+    }
+  };
+
+  const handleDeleteFolder = async (id: string) => {
+    try {
+      const res = await deleteFolderLink(id);
+      await refreshLibrary();
+      notify('success', res.message);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'تعذر حذف الفولدر');
+    }
+  };
+
   // Pagination numbers array (matching 1, 2, 3 ... N in video 00:05)
   const paginationPages = useMemo(() => {
     const pages: (number | 'ellipsis')[] = [];
@@ -557,7 +612,7 @@ export default function App() {
           )}
         </nav>
 
-        {/* Zone 3: Language Toggle + Gift Box Trigger */}
+        {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
         <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           {canShowDashboard && (
             <button
@@ -571,6 +626,22 @@ export default function App() {
               <span>{isAr ? 'تحكم' : 'Dev'}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setIdSearchOpen(true)}
+            className="h-8 sm:h-9 px-2.5 sm:px-3 rounded-lg bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/35 hover:border-[#2DD4BF]/60 text-[#5EEAD4] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            aria-label={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
+            title={isAr ? 'بحث بالآيديهات وتنزيل الفيديوهات' : 'Search by IDs & Download'}
+          >
+            <Search className="w-3.5 h-3.5 shrink-0" />
+            <span className="text-[11px] sm:text-xs font-semibold">
+              <span className="sm:hidden">{isAr ? 'بحث ID' : 'IDs'}</span>
+              <span className="hidden sm:inline">
+                {isAr ? 'بحث بالـ ID وتنزيل' : 'ID Search & Save'}
+              </span>
+            </span>
+          </button>
 
           <button
             type="button"
@@ -644,11 +715,16 @@ export default function App() {
               gifts={gifts}
               categories={categories}
               manifest={manifest}
+              folders={folders}
+              initialTab={dashboardTab}
               cdnBaseUrl={library?.cdnBaseUrl}
               stats={library?.stats}
               mergingIds={mergingIds}
               isMergingAll={isMergingAll}
-              onBackToShowcase={() => setActiveView('showcase')}
+              onBackToShowcase={() => {
+                setDashboardTab('gifts');
+                setActiveView('showcase');
+              }}
               onPreviewPublishedMode={() => {
                 setSimulatePublished(true);
                 setActiveView('showcase');
@@ -660,6 +736,7 @@ export default function App() {
                 );
               }}
               onOpenUpload={() => setUploadOpen(true)}
+              onOpenFoldersPreview={() => setFoldersModalOpen(true)}
               onMergeSingle={handleMergeGift}
               onUnmergeSingle={handleUnmergeGift}
               onMergeAll={() => handleMergeAll()}
@@ -669,6 +746,9 @@ export default function App() {
               onAddCategory={handleAddCategory}
               onRenameCategory={handleRenameCategory}
               onDeleteCategory={handleDeleteCategory}
+              onAddFolder={handleAddFolder}
+              onUpdateFolder={handleUpdateFolder}
+              onDeleteFolder={handleDeleteFolder}
               onImportBackup={handleImportBackup}
               onRefreshLibrary={refreshLibrary}
               onAtomicDeleteAll={handleAtomicDeleteAll}
@@ -1008,6 +1088,18 @@ export default function App() {
         </div>
       )}
 
+      {/* ID Search & Bulk Mobile Video Downloader Modal */}
+      <IdSearchDownloadModal
+        isOpen={idSearchOpen}
+        lang={lang}
+        gifts={gifts}
+        boxGifts={selectedBoxGifts}
+        categoryMap={categoryMap}
+        onClose={() => setIdSearchOpen(false)}
+        onOpenPreview={(g, matchedList) => openLightboxForGift(g, matchedList)}
+        onNotify={notify}
+      />
+
       {/* Full-Screen Phone Preview Lightbox (00:18–00:25) */}
       <PhoneLightboxModal
         gifts={lightboxList}
@@ -1072,35 +1164,75 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Floating WhatsApp Direct Contact Watermark Button */}
-      <a
-        href={`https://wa.me/201027633072?text=${encodeURIComponent(
-          isAr
-            ? 'مرحباً، أتواصل معكم بخصوص الهدايا والإطارات في مكتبة أحمد'
-            : 'Hello, I am reaching out regarding Ahmed Gift Library',
-        )}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
-        title={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
-        className="group fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex items-center gap-2.5 h-12 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
-      >
-        <span
-          className="pointer-events-none absolute inset-0 rounded-full bg-[#25D366]/45 animate-ping opacity-40"
-          aria-hidden="true"
-        />
-        <svg
-          viewBox="0 0 32 32"
-          fill="currentColor"
-          className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 shrink-0"
-          aria-hidden="true"
+      {/* Visitor Folders & Download Menu Modal */}
+      <FoldersMenuModal
+        isOpen={foldersModalOpen}
+        lang={lang}
+        folders={folders}
+        canShowDashboard={canShowDashboard}
+        onClose={() => setFoldersModalOpen(false)}
+        onOpenDashboardFolders={
+          canShowDashboard
+            ? () => {
+                setDashboardTab('folders');
+                setActiveView('dashboard');
+              }
+            : undefined
+        }
+        onNotify={notify}
+      />
+
+      {/* Bottom-Left Floating Stack: Folders Button DIRECTLY ABOVE WhatsApp Button */}
+      <div className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2.5 sm:gap-3">
+        {/* Floating Folders Download & Preview Button (above WhatsApp) */}
+        <button
+          type="button"
+          onClick={() => setFoldersModalOpen(true)}
+          aria-label={isAr ? 'مجلدات التنزيل والمعاينة' : 'Download Folders Menu'}
+          title={isAr ? 'مجلدات التنزيل والمعاينة' : 'Download Folders Menu'}
+          className="group relative flex items-center gap-2 h-11 sm:h-12 px-3 sm:px-4 rounded-full accent-gradient-bg text-[#04120F] shadow-[0_10px_28px_rgba(45,212,191,0.38)] hover:shadow-[0_12px_34px_rgba(45,212,191,0.55)] hover:scale-105 active:scale-95 transition-all duration-200 cursor-pointer"
         >
-          <path d="M16.01 3.2c-7.07 0-12.8 5.73-12.8 12.8 0 2.26.59 4.46 1.71 6.4L3.1 28.8l6.58-1.73a12.76 12.76 0 0 0 6.33 1.67h.01c7.06 0 12.8-5.73 12.8-12.8 0-3.42-1.33-6.64-3.75-9.05A12.72 12.72 0 0 0 16.01 3.2Zm0 23.38h-.01a10.6 10.6 0 0 1-5.4-1.48l-.39-.23-3.9 1.02 1.04-3.8-.25-.4a10.56 10.56 0 0 1-1.62-5.64c0-5.86 4.77-10.63 10.63-10.63 2.84 0 5.5 1.11 7.51 3.12a10.56 10.56 0 0 1 3.11 7.51c0 5.86-4.77 10.63-10.72 10.63Zm5.83-7.96c-.32-.16-1.89-.93-2.18-1.04-.29-.11-.5-.16-.72.16-.21.32-.82 1.04-1.01 1.25-.19.21-.37.24-.69.08-.32-.16-1.35-.5-2.57-1.59-.95-.85-1.59-1.89-1.78-2.21-.19-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.19.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.72-1.73-.98-2.37-.26-.62-.52-.54-.72-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.57 1.15 3.09 1.31 3.3.16.21 2.26 3.45 5.47 4.84.76.33 1.36.53 1.82.68.77.24 1.46.21 2.01.13.61-.09 1.89-.77 2.15-1.52.27-.75.27-1.39.19-1.52-.08-.13-.29-.21-.61-.37Z" />
-        </svg>
-        <span className="relative z-10 hidden sm:inline text-xs font-bold tracking-wide">
-          {isAr ? 'واتساب' : 'WhatsApp'}
-        </span>
-      </a>
+          <FolderDown className="w-5 h-5 sm:w-5 sm:h-5 shrink-0 stroke-[2.2]" />
+          <span className="hidden sm:inline text-xs font-extrabold tracking-wide">
+            {isAr ? 'الفولدرات' : 'Folders'}
+          </span>
+          {folders.length > 0 && (
+            <span className="font-code text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-[#04120F]/90 text-[#5EEAD4] tabular-nums leading-none">
+              {folders.length}
+            </span>
+          )}
+        </button>
+
+        {/* Floating WhatsApp Direct Contact Watermark Button */}
+        <a
+          href={`https://wa.me/201027633072?text=${encodeURIComponent(
+            isAr
+              ? 'مرحباً، أتواصل معكم بخصوص الهدايا والإطارات في مكتبة أحمد'
+              : 'Hello, I am reaching out regarding Ahmed Gift Library',
+          )}`}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
+          title={isAr ? 'تواصل عبر واتساب' : 'Chat on WhatsApp'}
+          className="group relative flex items-center gap-2.5 h-12 sm:h-14 px-3.5 sm:px-4 rounded-full bg-[#25D366] hover:bg-[#20BD5A] text-white shadow-[0_10px_30px_rgba(37,211,102,0.42)] hover:shadow-[0_12px_36px_rgba(37,211,102,0.58)] hover:scale-105 active:scale-95 transition-all duration-200"
+        >
+          <span
+            className="pointer-events-none absolute inset-0 rounded-full bg-[#25D366]/45 animate-ping opacity-40"
+            aria-hidden="true"
+          />
+          <svg
+            viewBox="0 0 32 32"
+            fill="currentColor"
+            className="relative z-10 w-6 h-6 sm:w-7 sm:h-7 shrink-0"
+            aria-hidden="true"
+          >
+            <path d="M16.01 3.2c-7.07 0-12.8 5.73-12.8 12.8 0 2.26.59 4.46 1.71 6.4L3.1 28.8l6.58-1.73a12.76 12.76 0 0 0 6.33 1.67h.01c7.06 0 12.8-5.73 12.8-12.8 0-3.42-1.33-6.64-3.75-9.05A12.72 12.72 0 0 0 16.01 3.2Zm0 23.38h-.01a10.6 10.6 0 0 1-5.4-1.48l-.39-.23-3.9 1.02 1.04-3.8-.25-.4a10.56 10.56 0 0 1-1.62-5.64c0-5.86 4.77-10.63 10.63-10.63 2.84 0 5.5 1.11 7.51 3.12a10.56 10.56 0 0 1 3.11 7.51c0 5.86-4.77 10.63-10.72 10.63Zm5.83-7.96c-.32-.16-1.89-.93-2.18-1.04-.29-.11-.5-.16-.72.16-.21.32-.82 1.04-1.01 1.25-.19.21-.37.24-.69.08-.32-.16-1.35-.5-2.57-1.59-.95-.85-1.59-1.89-1.78-2.21-.19-.32-.02-.49.14-.65.14-.14.32-.37.48-.56.16-.19.21-.32.32-.53.11-.21.05-.4-.03-.56-.08-.16-.72-1.73-.98-2.37-.26-.62-.52-.54-.72-.55h-.61c-.21 0-.56.08-.85.4-.29.32-1.12 1.09-1.12 2.66 0 1.57 1.15 3.09 1.31 3.3.16.21 2.26 3.45 5.47 4.84.76.33 1.36.53 1.82.68.77.24 1.46.21 2.01.13.61-.09 1.89-.77 2.15-1.52.27-.75.27-1.39.19-1.52-.08-.13-.29-.21-.61-.37Z" />
+          </svg>
+          <span className="relative z-10 hidden sm:inline text-xs font-bold tracking-wide">
+            {isAr ? 'واتساب' : 'WhatsApp'}
+          </span>
+        </a>
+      </div>
 
       {/* Local Dev-Only Exit Published Preview Helper (NEVER exists in real published builds because isTrueDevEnv is false) */}
       {isTrueDevEnv && simulatePublished && (

@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import multer from 'multer';
 import path from 'path';
+import {Readable} from 'stream';
 import {fileURLToPath} from 'url';
 import {createServer as createViteServer} from 'vite';
 import zlib from 'zlib';
@@ -12,7 +13,13 @@ import {
   probeMp4,
 } from './server/videoOptimizer.ts';
 import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
-import type {Category, Gift, MediaConfig, MergedGiftEntry} from './src/types/gift.ts';
+import type {
+  Category,
+  Gift,
+  MediaConfig,
+  MergedGiftEntry,
+  ResourceFolderLink,
+} from './src/types/gift.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,15 +43,18 @@ const DIST_PACKED_THUMBS_DIR = path.resolve(DIST_DIR, 'thumbs');
 const SRC_DATA_DIR = path.resolve(ROOT_DIR, 'src', 'data');
 const SRC_EMBEDDED_TS_PATH = path.resolve(SRC_DATA_DIR, 'embeddedGifts.ts');
 const SRC_MEDIA_CONFIG_PATH = path.resolve(SRC_DATA_DIR, 'mediaConfig.json');
+const SRC_FOLDERS_PATH = path.resolve(SRC_DATA_DIR, 'folders.json');
 
 const GIFT_ID_REGEX = /^GIFT_\d{6,}$/;
 const SAFE_MEDIA_REGEX = /^[A-Za-z0-9_-]+\.(mp4|jpg|jpeg|png|webp)$/;
 const SAFE_CATEGORY_ID_REGEX = /^[a-z0-9-]{2,64}$/;
+const SAFE_FOLDER_ID_REGEX = /^FOLDER_[A-Za-z0-9_-]{3,40}$/;
 
 interface StoredLibrary {
   nextSequence: number;
   categories: Category[];
   gifts: Gift[];
+  folders?: ResourceFolderLink[];
 }
 
 /**
@@ -179,6 +189,45 @@ function writeMediaConfig(config: MediaConfig) {
   };
   atomicWriteJson(SRC_MEDIA_CONFIG_PATH, normalized);
   return normalized;
+}
+
+function readFolders(): ResourceFolderLink[] {
+  try {
+    if (fs.existsSync(SRC_FOLDERS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(SRC_FOLDERS_PATH, 'utf8'));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Fallback to library.json
+  }
+  try {
+    if (fs.existsSync(DB_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(DB_PATH, 'utf8')) as Partial<StoredLibrary>;
+      if (Array.isArray(parsed.folders)) return parsed.folders;
+    }
+  } catch {
+    // Ignore
+  }
+  return [];
+}
+
+function writeFolders(folders: ResourceFolderLink[]) {
+  atomicWriteJson(SRC_FOLDERS_PATH, folders);
+  const lib = readLibrary();
+  lib.folders = folders;
+  saveLibrary(lib);
+}
+
+function isValidHttpUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 function resolveWithCdn(relativeOrUrl: string | null | undefined, cdnBaseUrl: string): string {
@@ -341,7 +390,8 @@ function readLibrary(): StoredLibrary {
       parsed.nextSequence >= 1
         ? Math.floor(parsed.nextSequence)
         : 1;
-    return {nextSequence, categories, gifts};
+    const folders = Array.isArray(parsed.folders) ? parsed.folders : undefined;
+    return {nextSequence, categories, gifts, folders};
   } catch {
     const now = new Date().toISOString();
     return {
@@ -760,6 +810,7 @@ function buildLibraryResponse(isDevMode: boolean) {
     categories: lib.categories,
     gifts,
     manifest: isDevMode ? validManifest : [],
+    folders: readFolders(),
     stats: {
       totalGifts: gifts.length,
       mergedGifts,
@@ -971,6 +1022,97 @@ async function startServer() {
     }
 
     res.redirect(302, candidateUrl);
+  });
+
+  // Public same-origin MP4 attachment download (works on mobile & desktop without cross-origin CORS/tab blocks)
+  app.get('/api/gifts/:id/download', async (req, res) => {
+    const {id} = req.params;
+    if (!GIFT_ID_REGEX.test(id)) {
+      res.status(400).json({error: 'معرّف الهدية غير صالح'});
+      return;
+    }
+
+    const localFile = findValidGiftVideo(id);
+    if (localFile) {
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', `attachment; filename="${id}.mp4"`);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.sendFile(localFile, (err) => {
+        if (err && !res.headersSent) {
+          res.status(404).json({error: 'ملف الفيديو غير موجود'});
+        }
+      });
+      return;
+    }
+
+    const lib = readLibrary();
+    const manifest = readManifest();
+    const gift = lib.gifts.find((g) => g.id === id);
+    const mEntry = manifest.find((m) => m.id === id);
+
+    const candidateUrl =
+      (gift?.externalVideoUrl && /^https?:\/\//i.test(gift.externalVideoUrl)
+        ? gift.externalVideoUrl
+        : null) ||
+      (gift?.videoUrl && /^https?:\/\//i.test(gift.videoUrl) ? gift.videoUrl : null) ||
+      (mEntry?.file && /^https?:\/\//i.test(mEntry.file) ? mEntry.file : null);
+
+    if (!candidateUrl) {
+      res.status(404).json({error: 'ملف الفيديو غير موجود'});
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 60000);
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const upstream = await fetch(candidateUrl, {
+        headers: {'User-Agent': 'Mozilla/5.0'},
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok || !upstream.body) {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).json({error: 'تعذر جلب ملف الفيديو من المصدر'});
+        }
+        return;
+      }
+
+      const contentLength = upstream.headers.get('content-length');
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Disposition', `attachment; filename="${id}.mp4"`);
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (contentLength) {
+        res.setHeader('Content-Length', contentLength);
+      }
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream,
+      );
+      nodeStream.on('error', () => {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).end();
+        } else {
+          res.end();
+        }
+      });
+      nodeStream.on('end', () => {
+        clearTimeout(timer);
+      });
+      nodeStream.pipe(res);
+    } catch {
+      clearTimeout(timer);
+      if (!res.headersSent) {
+        res.status(502).json({error: 'تعذر تحميل ملف الفيديو حالياً'});
+      }
+    }
   });
 
   // Serve merged gifts with Range support
@@ -2233,6 +2375,121 @@ async function startServer() {
           ? `تم حذف "${removed.name}" ونقل ${reassigned} هدية إلى "${fallbackCategory.name}"`
           : `تم حذف التصنيف "${removed.name}" بنجاح`,
     });
+  });
+
+  // RESOURCE FOLDERS & DOWNLOAD LINKS CRUD (DEV ONLY — baked into src/data/folders.json for published builds)
+  app.post('/api/folders', requireDevMode, (req, res) => {
+    const title = sanitizeDisplayName(req.body?.title, '');
+    const rawUrl = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+    const rawPreviewUrl =
+      typeof req.body?.previewUrl === 'string' ? req.body.previewUrl.trim() : '';
+    const description = sanitizeDisplayName(req.body?.description, '');
+
+    if (!title) {
+      res.status(400).json({error: 'يرجى إدخال اسم الفولدر'});
+      return;
+    }
+    if (!isValidHttpUrl(rawUrl)) {
+      res.status(400).json({error: 'يرجى إدخال رابط صالح يبدأ بـ https:// أو http://'});
+      return;
+    }
+    if (rawPreviewUrl && !isValidHttpUrl(rawPreviewUrl)) {
+      res.status(400).json({error: 'رابط المعاينة يجب أن يبدأ بـ https:// أو http://'});
+      return;
+    }
+
+    const folders = readFolders();
+    const id = `FOLDER_${Date.now().toString(36).toUpperCase()}_${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+    const folder: ResourceFolderLink = {
+      id,
+      title,
+      url: rawUrl,
+      previewUrl: rawPreviewUrl || undefined,
+      description: description || undefined,
+      createdAt: new Date().toISOString(),
+    };
+
+    const nextFolders = [folder, ...folders];
+    writeFolders(nextFolders);
+
+    res.status(201).json({
+      message: `تم إضافة الفولدر "${title}" بنجاح`,
+      folder,
+    });
+  });
+
+  app.patch('/api/folders/:id', requireDevMode, (req, res) => {
+    const {id} = req.params;
+    if (!SAFE_FOLDER_ID_REGEX.test(id)) {
+      res.status(400).json({error: 'معرّف الفولدر غير صالح'});
+      return;
+    }
+
+    const folders = readFolders();
+    const idx = folders.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({error: 'الفولدر غير موجود'});
+      return;
+    }
+
+    const existing = folders[idx];
+    const nextTitle =
+      req.body?.title !== undefined ? sanitizeDisplayName(req.body.title, existing.title) : existing.title;
+    let nextUrl = existing.url;
+    if (req.body?.url !== undefined) {
+      const candidate = typeof req.body.url === 'string' ? req.body.url.trim() : '';
+      if (!isValidHttpUrl(candidate)) {
+        res.status(400).json({error: 'يرجى إدخال رابط صالح يبدأ بـ https:// أو http://'});
+        return;
+      }
+      nextUrl = candidate;
+    }
+    let nextPreview = existing.previewUrl;
+    if (req.body?.previewUrl !== undefined) {
+      const candidatePrev =
+        typeof req.body.previewUrl === 'string' ? req.body.previewUrl.trim() : '';
+      if (candidatePrev && !isValidHttpUrl(candidatePrev)) {
+        res.status(400).json({error: 'رابط المعاينة يجب أن يبدأ بـ https:// أو http://'});
+        return;
+      }
+      nextPreview = candidatePrev || undefined;
+    }
+    const nextDescription =
+      req.body?.description !== undefined
+        ? sanitizeDisplayName(req.body.description, '') || undefined
+        : existing.description;
+
+    const updated: ResourceFolderLink = {
+      ...existing,
+      title: nextTitle,
+      url: nextUrl,
+      previewUrl: nextPreview,
+      description: nextDescription,
+    };
+
+    folders[idx] = updated;
+    writeFolders(folders);
+
+    res.json({message: 'تم تحديث بيانات الفولدر بنجاح', folder: updated});
+  });
+
+  app.delete('/api/folders/:id', requireDevMode, (req, res) => {
+    const {id} = req.params;
+    if (!SAFE_FOLDER_ID_REGEX.test(id)) {
+      res.status(400).json({error: 'معرّف الفولدر غير صالح'});
+      return;
+    }
+
+    const folders = readFolders();
+    const idx = folders.findIndex((f) => f.id === id);
+    if (idx === -1) {
+      res.status(404).json({error: 'الفولدر غير موجود'});
+      return;
+    }
+
+    const [removed] = folders.splice(idx, 1);
+    writeFolders(folders);
+    res.json({message: `تم حذف الفولدر "${removed.title}" بنجاح`});
   });
 
   // BACKUP EXPORT / IMPORT (DEV ONLY)

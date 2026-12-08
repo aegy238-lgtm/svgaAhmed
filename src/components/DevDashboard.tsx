@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileJson,
+  Folder,
   FolderPlus,
   Globe,
   Link2,
@@ -24,7 +25,14 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
-import type {AppLanguage, Category, Gift, LibraryData, MergedGiftEntry} from '../types/gift';
+import type {
+  AppLanguage,
+  Category,
+  Gift,
+  LibraryData,
+  MergedGiftEntry,
+  ResourceFolderLink,
+} from '../types/gift';
 import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
 
@@ -33,6 +41,8 @@ interface DevDashboardProps {
   gifts: Gift[];
   categories: Category[];
   manifest: MergedGiftEntry[];
+  folders: ResourceFolderLink[];
+  initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest';
   cdnBaseUrl?: string;
   stats?: LibraryData['stats'];
   mergingIds: Set<string>;
@@ -40,6 +50,7 @@ interface DevDashboardProps {
   onBackToShowcase: () => void;
   onPreviewPublishedMode: () => void;
   onOpenUpload: () => void;
+  onOpenFoldersPreview: () => void;
   onMergeSingle: (gift: Gift) => void;
   onUnmergeSingle: (gift: Gift) => void;
   onMergeAll: () => void;
@@ -52,6 +63,22 @@ interface DevDashboardProps {
   onAddCategory: (name: string, nameEn?: string) => Promise<void>;
   onRenameCategory: (id: string, name: string, nameEn?: string) => Promise<void>;
   onDeleteCategory: (id: string) => Promise<void>;
+  onAddFolder: (payload: {
+    title: string;
+    url: string;
+    previewUrl?: string;
+    description?: string;
+  }) => Promise<void>;
+  onUpdateFolder: (
+    id: string,
+    payload: {
+      title?: string;
+      url?: string;
+      previewUrl?: string;
+      description?: string;
+    },
+  ) => Promise<void>;
+  onDeleteFolder: (id: string) => Promise<void>;
   onImportBackup: (file: File) => Promise<void>;
   onRefreshLibrary: () => Promise<void>;
   onAtomicDeleteAll: () => Promise<void>;
@@ -63,6 +90,8 @@ export function DevDashboard({
   gifts,
   categories,
   manifest,
+  folders,
+  initialTab = 'gifts',
   cdnBaseUrl = '',
   stats,
   mergingIds,
@@ -70,6 +99,7 @@ export function DevDashboard({
   onBackToShowcase,
   onPreviewPublishedMode,
   onOpenUpload,
+  onOpenFoldersPreview,
   onMergeSingle,
   onUnmergeSingle,
   onMergeAll,
@@ -79,6 +109,9 @@ export function DevDashboard({
   onAddCategory,
   onRenameCategory,
   onDeleteCategory,
+  onAddFolder,
+  onUpdateFolder,
+  onDeleteFolder,
   onImportBackup,
   onRefreshLibrary,
   onAtomicDeleteAll,
@@ -94,7 +127,9 @@ export function DevDashboard({
   const [atomicModalOpen, setAtomicModalOpen] = useState(false);
   const [atomicConfirmChecked, setAtomicConfirmChecked] = useState(false);
   const [isAtomicDeleting, setIsAtomicDeleting] = useState(false);
-  const [activeTab, setActiveTab] = useState<'gifts' | 'categories' | 'links' | 'manifest'>('gifts');
+  const [activeTab, setActiveTab] = useState<
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest'
+  >(initialTab);
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
   const [importing, setImporting] = useState(false);
   const [copiedManifest, setCopiedManifest] = useState(false);
@@ -103,6 +138,10 @@ export function DevDashboard({
   const [draftCdnUrl, setDraftCdnUrl] = useState(cdnBaseUrl);
   const [savingCdn, setSavingCdn] = useState(false);
   const [copiedLinksKind, setCopiedLinksKind] = useState<'txt' | 'json' | string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     setDraftCdnUrl(cdnBaseUrl);
@@ -115,6 +154,18 @@ export function DevDashboard({
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
   const [editingCatAr, setEditingCatAr] = useState('');
   const [editingCatEn, setEditingCatEn] = useState('');
+
+  // Folder Links CRUD state
+  const [newFolderTitle, setNewFolderTitle] = useState('');
+  const [newFolderUrl, setNewFolderUrl] = useState('');
+  const [newFolderPreviewUrl, setNewFolderPreviewUrl] = useState('');
+  const [newFolderDesc, setNewFolderDesc] = useState('');
+  const [folderBusy, setFolderBusy] = useState(false);
+  const [editingFolderId, setEditingFolderId] = useState<string | null>(null);
+  const [editFolderTitle, setEditFolderTitle] = useState('');
+  const [editFolderUrl, setEditFolderUrl] = useState('');
+  const [editFolderPreviewUrl, setEditFolderPreviewUrl] = useState('');
+  const [editFolderDesc, setEditFolderDesc] = useState('');
 
   const missingVideoGifts = gifts.filter((g) => g.videoAvailable === false);
   const unmergedCount = gifts.filter((g) => !g.merged && g.videoAvailable !== false).length;
@@ -287,6 +338,42 @@ export function DevDashboard({
       setEditingCatId(null);
     } finally {
       setCatBusy(false);
+    }
+  };
+
+  const handleCreateFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderTitle.trim() || !newFolderUrl.trim() || folderBusy) return;
+    setFolderBusy(true);
+    try {
+      await onAddFolder({
+        title: newFolderTitle.trim(),
+        url: newFolderUrl.trim(),
+        previewUrl: newFolderPreviewUrl.trim() || undefined,
+        description: newFolderDesc.trim() || undefined,
+      });
+      setNewFolderTitle('');
+      setNewFolderUrl('');
+      setNewFolderPreviewUrl('');
+      setNewFolderDesc('');
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
+  const handleSaveFolder = async (id: string) => {
+    if (!editFolderTitle.trim() || !editFolderUrl.trim() || folderBusy) return;
+    setFolderBusy(true);
+    try {
+      await onUpdateFolder(id, {
+        title: editFolderTitle.trim(),
+        url: editFolderUrl.trim(),
+        previewUrl: editFolderPreviewUrl.trim(),
+        description: editFolderDesc.trim(),
+      });
+      setEditingFolderId(null);
+    } finally {
+      setFolderBusy(false);
     }
   };
 
@@ -505,6 +592,20 @@ export function DevDashboard({
 
           <button
             type="button"
+            onClick={() => setActiveTab('folders')}
+            className={`h-9 px-3.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'folders'
+                ? 'bg-[#2DD4BF]/20 border-[#2DD4BF]/60 text-[#5EEAD4]'
+                : 'bg-[#0E2429] hover:bg-[#133138] border-[#2DD4BF]/35 text-[#5EEAD4]'
+            }`}
+            title={isAr ? 'رفع رابط فولدر للزر العائم' : 'Upload folder download link'}
+          >
+            <FolderPlus className="w-4 h-4" />
+            <span>{isAr ? `رفع رابط فولدر (${folders.length})` : `Folder Links (${folders.length})`}</span>
+          </button>
+
+          <button
+            type="button"
             disabled={isMergingAll || unmergedCount === 0}
             onClick={onMergeAll}
             className="h-9 px-4 rounded-lg bg-[#0E2429] hover:bg-[#133138] text-[#5EEAD4] border border-[#2DD4BF]/35 font-brand text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
@@ -645,6 +746,18 @@ export function DevDashboard({
           >
             <Link2 className="w-3.5 h-3.5" />
             <span>{isAr ? 'الضغط وروابط البث' : 'Compression & Links'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('folders')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'folders'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+            <span>{isAr ? `روابط الفولدرات (${folders.length})` : `Folders (${folders.length})`}</span>
           </button>
           <button
             type="button"
@@ -1200,6 +1313,256 @@ export function DevDashboard({
                 );
               })}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3B: RESOURCE FOLDERS & DOWNLOAD LINKS */}
+      {activeTab === 'folders' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleCreateFolder}
+            className="lg:col-span-5 rounded-xl border border-white/[0.08] bg-[#0A101B] p-5 space-y-4 h-fit"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-white">
+                <FolderPlus className="w-4 h-4 text-[#2DD4BF]" />
+                <h2 className="text-sm font-bold">
+                  {isAr ? 'إضافة رابط فولدر جديد' : 'Add New Folder Link'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenFoldersPreview}
+                className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] font-semibold text-[#5EEAD4] inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Eye className="w-3 h-3" />
+                <span>{isAr ? 'معاينة القائمة' : 'Preview Menu'}</span>
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-400 leading-relaxed">
+              {isAr
+                ? 'أي رابط تضيفه هنا يظهر تلقائياً في قائمة الزر العائم فوق أيقونة الواتساب، مع خيار المعاينة والتنزيل للزوار.'
+                : 'Any link added here appears in the floating Folders button above WhatsApp for visitors to preview and download.'}
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs text-slate-400">
+                {isAr ? 'اسم الفولدر' : 'Folder Name'}
+              </label>
+              <input
+                type="text"
+                required
+                value={newFolderTitle}
+                onChange={(e) => setNewFolderTitle(e.target.value)}
+                placeholder={isAr ? 'مثال: مجلد الهدايا الكامل 2026' : 'e.g. Full Gifts Pack 2026'}
+                className="w-full h-10 px-3.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#2DD4BF]/50"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs text-slate-400">
+                {isAr ? 'رابط الفولدر أو التنزيل المباشر' : 'Folder or Download URL'}
+              </label>
+              <input
+                type="url"
+                required
+                dir="ltr"
+                value={newFolderUrl}
+                onChange={(e) => setNewFolderUrl(e.target.value)}
+                placeholder="https://drive.google.com/... or https://..."
+                className="w-full h-10 px-3.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs font-code text-white focus:outline-none focus:border-[#2DD4BF]/50"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs text-slate-400">
+                {isAr ? 'رابط صورة أو فيديو للمعاينة (اختياري)' : 'Preview Image/Video URL (Optional)'}
+              </label>
+              <input
+                type="url"
+                dir="ltr"
+                value={newFolderPreviewUrl}
+                onChange={(e) => setNewFolderPreviewUrl(e.target.value)}
+                placeholder="https://.../preview.jpg or .mp4"
+                className="w-full h-10 px-3.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-xs font-code text-white focus:outline-none focus:border-[#2DD4BF]/50"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs text-slate-400">
+                {isAr ? 'وصف مختصر (اختياري)' : 'Short Description (Optional)'}
+              </label>
+              <input
+                type="text"
+                value={newFolderDesc}
+                onChange={(e) => setNewFolderDesc(e.target.value)}
+                placeholder={isAr ? 'مثال: يحتوي على 50 هدية بصيغة MP4' : 'e.g. Contains 50 MP4 gifts'}
+                className="w-full h-10 px-3.5 rounded-lg bg-[#05080F] border border-white/[0.1] text-sm text-white focus:outline-none focus:border-[#2DD4BF]/50"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={folderBusy || !newFolderTitle.trim() || !newFolderUrl.trim()}
+              className="w-full h-10 rounded-lg accent-gradient-bg text-[#04120F] text-xs font-bold inline-flex items-center justify-center gap-1.5 disabled:opacity-50 cursor-pointer"
+            >
+              {folderBusy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Plus className="w-4 h-4" />
+              )}
+              <span>{isAr ? 'إضافة الفولدر للقائمة' : 'Add Folder to Menu'}</span>
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 rounded-xl border border-white/[0.08] bg-[#0A101B] overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/[0.07] bg-[#070B14] flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-slate-300">
+                {isAr
+                  ? `الفولدرات المضافة (${folders.length})`
+                  : `Uploaded Folders (${folders.length})`}
+              </h3>
+              <span className="font-code text-[11px] text-slate-500">src/data/folders.json</span>
+            </div>
+
+            {folders.length === 0 ? (
+              <div className="p-10 text-center space-y-2">
+                <Folder className="w-8 h-8 text-slate-600 mx-auto" />
+                <p className="text-xs font-semibold text-slate-300">
+                  {isAr ? 'لم يتم رفع أي روابط فولدرات بعد' : 'No folder links uploaded yet'}
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  {isAr
+                    ? 'أضف أول رابط من النموذج المجاور ليظهر فوراً في الزر العائم فوق الواتساب.'
+                    : 'Add your first link using the form to publish it in the floating button.'}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-white/[0.06]">
+                {folders.map((folder) => {
+                  const isEditing = editingFolderId === folder.id;
+                  return (
+                    <div key={folder.id} className="px-5 py-3.5 space-y-2.5">
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              value={editFolderTitle}
+                              onChange={(e) => setEditFolderTitle(e.target.value)}
+                              placeholder={isAr ? 'اسم الفولدر' : 'Title'}
+                              className="h-9 px-3 rounded-lg bg-[#05080F] border border-[#2DD4BF]/40 text-xs text-white focus:outline-none"
+                            />
+                            <input
+                              type="text"
+                              value={editFolderDesc}
+                              onChange={(e) => setEditFolderDesc(e.target.value)}
+                              placeholder={isAr ? 'الوصف' : 'Description'}
+                              className="h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.12] text-xs text-white focus:outline-none"
+                            />
+                          </div>
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={editFolderUrl}
+                            onChange={(e) => setEditFolderUrl(e.target.value)}
+                            placeholder="https://..."
+                            className="w-full h-9 px-3 rounded-lg bg-[#05080F] border border-[#2DD4BF]/40 text-xs font-code text-white focus:outline-none"
+                          />
+                          <input
+                            type="url"
+                            dir="ltr"
+                            value={editFolderPreviewUrl}
+                            onChange={(e) => setEditFolderPreviewUrl(e.target.value)}
+                            placeholder={isAr ? 'رابط المعاينة (اختياري)' : 'Preview URL (optional)'}
+                            className="w-full h-9 px-3 rounded-lg bg-[#05080F] border border-white/[0.12] text-xs font-code text-white focus:outline-none"
+                          />
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingFolderId(null)}
+                              className="h-8 px-3 rounded-lg bg-white/[0.06] text-xs text-slate-300 cursor-pointer"
+                            >
+                              {isAr ? 'إلغاء' : 'Cancel'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={folderBusy}
+                              onClick={() => handleSaveFolder(folder.id)}
+                              className="h-8 px-3.5 rounded-lg bg-[#2DD4BF] text-[#04120F] text-xs font-bold cursor-pointer"
+                            >
+                              {isAr ? 'حفظ' : 'Save'}
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <Folder className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+                              <p className="text-sm font-semibold text-white truncate">
+                                {folder.title}
+                              </p>
+                            </div>
+                            <p
+                              className="font-code text-[11px] text-[#5EEAD4]/80 truncate mt-0.5"
+                              dir="ltr"
+                            >
+                              {folder.url}
+                            </p>
+                            {folder.description && (
+                              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {folder.description}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const ok = await copyToClipboard(folder.url);
+                                if (ok) {
+                                  onNotify('info', isAr ? 'تم نسخ الرابط' : 'Link copied');
+                                }
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-[#5EEAD4] hover:bg-white/[0.06] cursor-pointer"
+                              title={isAr ? 'نسخ الرابط' : 'Copy link'}
+                            >
+                              <Copy className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingFolderId(folder.id);
+                                setEditFolderTitle(folder.title);
+                                setEditFolderUrl(folder.url);
+                                setEditFolderPreviewUrl(folder.previewUrl || '');
+                                setEditFolderDesc(folder.description || '');
+                              }}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/[0.06] cursor-pointer"
+                              title={isAr ? 'تعديل' : 'Edit'}
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteFolder(folder.id)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                              title={isAr ? 'حذف' : 'Delete'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
