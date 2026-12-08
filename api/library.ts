@@ -1,8 +1,19 @@
-import {createDefaultCategories} from '../src/data/defaultCategories.ts';
-import {EMBEDDED_GIFTS} from '../src/data/embeddedGifts.ts';
-import bakedFolders from '../src/data/folders.json';
-import mediaConfig from '../src/data/mediaConfig.json';
-import type {Gift, ResourceFolderLink} from '../src/types/gift.ts';
+import fs from 'fs';
+import type {IncomingMessage, ServerResponse} from 'http';
+import path from 'path';
+import {createDefaultCategories} from '../src/data/defaultCategories';
+import {EMBEDDED_GIFTS} from '../src/data/embeddedGifts';
+import type {Gift, ResourceFolderLink} from '../src/types/gift';
+
+function readDataJson<T>(fileName: string, fallback: T): T {
+  try {
+    const filePath = path.join(process.cwd(), 'src', 'data', fileName);
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
   if (!pathOrUrl) return '';
@@ -12,11 +23,21 @@ function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string)
   return `${cdnBaseUrl}${cleanRel}`;
 }
 
-export function GET(): Response {
+export default function handler(req: IncomingMessage, res: ServerResponse) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.statusCode = 405;
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.end(JSON.stringify({error: 'Method not allowed'}));
+    return;
+  }
+
   const categories = createDefaultCategories();
+  const mediaConfig = readDataJson<{cdnBaseUrl?: string}>('mediaConfig.json', {});
+  const bakedFolders = readDataJson<ResourceFolderLink[]>('folders.json', []);
+
   const cdnBaseUrl =
-    typeof (mediaConfig as {cdnBaseUrl?: string})?.cdnBaseUrl === 'string'
-      ? (mediaConfig as {cdnBaseUrl: string}).cdnBaseUrl.trim().replace(/\/+$/, '')
+    typeof mediaConfig?.cdnBaseUrl === 'string'
+      ? mediaConfig.cdnBaseUrl.trim().replace(/\/+$/, '')
       : '';
 
   const gifts: Gift[] = EMBEDDED_GIFTS.map((entry) => {
@@ -45,7 +66,7 @@ export function GET(): Response {
       fallbackVideoUrl: isExternal ? undefined : localVideoPath,
       thumbnailUrl: null,
       createdAt: mergedAt,
-      updatedAt: stampFallback(mergedAt),
+      updatedAt: mergedAt,
       merged: true,
       mergedAt,
       mergedFilePath: localVideoPath,
@@ -53,37 +74,29 @@ export function GET(): Response {
     };
   }).reverse();
 
-  const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
+  const folders = Array.isArray(bakedFolders) ? bakedFolders : [];
 
-  return new Response(
-    JSON.stringify({
-      isDevMode: false,
-      nextSequence: gifts.length + 1,
-      cdnBaseUrl,
-      categories,
-      gifts,
-      manifest: [],
-      folders,
-      stats: {
-        totalGifts: gifts.length,
-        mergedGifts: gifts.length,
-        totalSizeBytes: gifts.reduce((acc, g) => acc + (g.size || 0), 0),
-        totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size || 0), 0),
-        optimizedGifts: gifts.filter((g) => g.optimized).length,
-        categoriesCount: categories.length,
-      },
-    }),
-    {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-        'X-Content-Type-Options': 'nosniff',
-      },
+  const payload = JSON.stringify({
+    isDevMode: false,
+    nextSequence: gifts.length + 1,
+    cdnBaseUrl,
+    categories,
+    gifts,
+    manifest: [],
+    folders,
+    stats: {
+      totalGifts: gifts.length,
+      mergedGifts: gifts.length,
+      totalSizeBytes: gifts.reduce((acc, g) => acc + (g.size || 0), 0),
+      totalOriginalSizeBytes: gifts.reduce((acc, g) => acc + (g.originalSize || g.size || 0), 0),
+      optimizedGifts: gifts.filter((g) => g.optimized).length,
+      categoriesCount: categories.length,
     },
-  );
-}
+  });
 
-function stampFallback(mergedAt: string): string {
-  return mergedAt || '';
+  res.statusCode = 200;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.end(req.method === 'HEAD' ? undefined : payload);
 }

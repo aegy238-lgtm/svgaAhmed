@@ -15,7 +15,6 @@ import {
   writeShardedGiftManifestFiles,
 } from './server/giftShards.ts';
 import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
-import {EMBEDDED_GIFTS as BAKED_EMBEDDED_GIFTS} from './src/data/embeddedGifts.ts';
 import type {
   Category,
   Gift,
@@ -157,27 +156,27 @@ function parseEmbeddedGiftsFromDisk(): MergedGiftEntry[] {
   return parseShardedEmbeddedGiftsFromDisk(ROOT_DIR);
 }
 
+let cachedBakedManifest: MergedGiftEntry[] | null = null;
+
 function getBakedManifestFallback(): MergedGiftEntry[] {
-  return BAKED_EMBEDDED_GIFTS.map((entry) => ({
-    id: entry.id,
-    name: entry.name,
-    format: 'mp4' as const,
-    file: entry.file || entry.embeddedVideoUrl,
-    thumbnail: null,
-    coverTime: entry.coverTime,
-    categoryId: entry.categoryId || 'animated-gifts',
-    size: entry.size || 0,
-    originalSize: entry.originalSize || entry.size || 0,
-    optimized: Boolean(entry.optimized),
-    savedPercent: entry.savedPercent || 0,
-    duration: entry.duration || 0,
-    width: entry.width,
-    height: entry.height,
-    featured: Boolean(entry.featured),
-    sourceType: entry.sourceType === 'local' ? 'local' : 'external',
-    mergedAt: entry.mergedAt,
-  }));
+  if (cachedBakedManifest !== null) return cachedBakedManifest;
+  const fromShards = parseShardedEmbeddedGiftsFromDisk(ROOT_DIR);
+  if (fromShards.length > 0) {
+    cachedBakedManifest = fromShards;
+    return cachedBakedManifest;
+  }
+  const fromSrcJson = readJsonManifestArray(SRC_GIFTS_JSON_PATH);
+  if (fromSrcJson && fromSrcJson.length > 0) {
+    cachedBakedManifest = fromSrcJson;
+    return cachedBakedManifest;
+  }
+  const fromPublicJson = readJsonManifestArray(PUBLIC_MANIFEST_PATH);
+  cachedBakedManifest = fromPublicJson ?? [];
+  return cachedBakedManifest;
 }
+
+// Warm startup manifest cache once before serving requests
+getBakedManifestFallback();
 
 function canWriteDiskState(): boolean {
   return process.env.NODE_ENV !== 'production' && process.env.FORCE_PUBLISHED_MODE !== 'true';
