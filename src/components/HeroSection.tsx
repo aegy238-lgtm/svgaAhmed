@@ -1,4 +1,5 @@
 import {Film, Play, Plus} from 'lucide-react';
+import {getEmbeddedCoverSync} from '../data/embeddedCovers';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 import {getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
@@ -211,7 +212,7 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
-                        poster={getStaticCoverUrl(centerGift)}
+                        poster={getEmbeddedCoverSync(centerGift.id) || getStaticCoverUrl(centerGift)}
                         autoPlay
                         muted
                         loop

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {getEmbeddedCoverSync, loadEmbeddedCover} from '../data/embeddedCovers';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
 import {
@@ -70,6 +71,30 @@ export function PhoneLightboxModal({
     currentIndex !== null && currentIndex >= 0 && currentIndex < gifts.length
       ? gifts[currentIndex]
       : null;
+
+  const [posterSrc, setPosterSrc] = useState<string | undefined>(() =>
+    gift ? getEmbeddedCoverSync(gift.id) || getStaticCoverUrl(gift) : undefined,
+  );
+
+  useEffect(() => {
+    if (!gift) {
+      setPosterSrc(undefined);
+      return;
+    }
+    const syncCover = getEmbeddedCoverSync(gift.id);
+    if (syncCover) {
+      setPosterSrc(syncCover);
+    } else {
+      setPosterSrc(getStaticCoverUrl(gift));
+      let cancelled = false;
+      void loadEmbeddedCover(gift.id).then((uri) => {
+        if (!cancelled && uri) setPosterSrc(uri);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [gift?.id]);
 
   useEffect(() => {
     if (!gift) return;
@@ -296,11 +321,13 @@ export function PhoneLightboxModal({
                 <>
                   {!isVideoReady && (
                     <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#04070D] pointer-events-none">
-                      <img
-                        src={getStaticCoverUrl(gift)}
-                        alt=""
-                        className="absolute inset-0 w-full h-full object-contain opacity-65"
-                      />
+                      {posterSrc && (
+                        <img
+                          src={posterSrc}
+                          alt=""
+                          className="absolute inset-0 w-full h-full object-contain opacity-70"
+                        />
+                      )}
                       <div className="relative z-10 flex flex-col items-center gap-2 px-4 py-3 rounded-xl bg-black/75 border border-[#2DD4BF]/30 backdrop-blur-md">
                         <Loader2 className="w-6 h-6 animate-spin text-[#2DD4BF]" />
                         <span className="text-[11px] font-medium text-slate-200">
@@ -313,7 +340,7 @@ export function PhoneLightboxModal({
                     ref={videoRef}
                     key={`${gift.id}-${activeSrc}`}
                     src={activeSrc}
-                    poster={getStaticCoverUrl(gift)}
+                    poster={posterSrc}
                     autoPlay
                     loop
                     muted={isMuted}

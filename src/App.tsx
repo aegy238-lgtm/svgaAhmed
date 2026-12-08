@@ -20,6 +20,7 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
+import {prewarmEmbeddedCoverShards} from './data/embeddedCovers';
 
 const FoldersMenuModal = lazy(() =>
   import('./components/FoldersMenuModal').then((m) => ({default: m.FoldersMenuModal})),
@@ -385,6 +386,12 @@ export default function App() {
   const safePage = Math.min(currentPage, totalPages);
   const startIdx = (safePage - 1) * ITEMS_PER_PAGE;
   const pageGifts = filteredGifts.slice(startIdx, startIdx + ITEMS_PER_PAGE);
+
+  useEffect(() => {
+    if (pageGifts.length > 0) {
+      prewarmEmbeddedCoverShards(pageGifts.map((g) => g.id));
+    }
+  }, [safePage, selectedCategoryId, searchQuery, sortBy, sizeFilter, durationFilter, gifts.length]);
 
   const openLightboxForGift = (gift: Gift, sourceList?: Gift[]) => {
     setUrgentPlaybackLock(true);

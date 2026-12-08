@@ -57,7 +57,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['gifts/**', 'assets/aistudio/**', 'covers/**'],
+          globIgnores: ['gifts/**', 'assets/aistudio/**', 'covers/**', 'assets/cover-part-*.js'],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
@@ -154,6 +154,20 @@ export default defineConfig(() => {
               },
             },
             {
+              urlPattern: /\/assets\/cover-part-\d+.*\.js$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'ahmed-gifts-cover-shards-v1',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [200],
+                },
+              },
+            },
+            {
               urlPattern: /\/api\/cover\/GIFT_\d{6,}/i,
               handler: 'CacheFirst',
               options: {
@@ -194,6 +208,10 @@ export default defineConfig(() => {
               id.includes('node_modules/scheduler/')
             ) {
               return 'vendor-react';
+            }
+            const coverShardMatch = id.match(/cover-parts[/\\](part-\d+)\.ts$/);
+            if (coverShardMatch) {
+              return `cover-${coverShardMatch[1]}`;
             }
             if (
               id.includes('/src/data/gift-parts/') ||
