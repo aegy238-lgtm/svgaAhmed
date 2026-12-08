@@ -1,6 +1,6 @@
-import bakedManifest from '../../../src/data/gifts.json';
+import {EMBEDDED_GIFTS as bakedManifest} from '../../../src/data/embeddedGifts.ts';
 import mediaConfig from '../../../src/data/mediaConfig.json';
-import type {MergedGiftEntry} from '../../../src/types/gift';
+import type {MergedGiftEntry} from '../../../src/types/gift.ts';
 
 function resolveExternalOrCdnUrl(entry: MergedGiftEntry, origin: string): string {
   const raw = entry.file || `/gifts/${entry.id}.mp4`;

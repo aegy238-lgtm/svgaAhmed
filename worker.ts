@@ -1,6 +1,6 @@
 import {createDefaultCategories} from './src/data/defaultCategories.ts';
+import {EMBEDDED_GIFTS} from './src/data/embeddedGifts.ts';
 import bakedFolders from './src/data/folders.json';
-import bakedManifest from './src/data/gifts.json';
 import mediaConfig from './src/data/mediaConfig.json';
 import type {Gift, MergedGiftEntry, ResourceFolderLink} from './src/types/gift.ts';
 
@@ -18,6 +18,8 @@ const JSON_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
 };
 
+const bakedManifest: MergedGiftEntry[] = EMBEDDED_GIFTS;
+
 function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string): string {
   if (!pathOrUrl) return '';
   if (/^https?:\/\//i.test(pathOrUrl)) return pathOrUrl;
@@ -28,7 +30,7 @@ function resolveCdnUrl(pathOrUrl: string | null | undefined, cdnBaseUrl: string)
 
 function buildWorkerLibraryPayload() {
   const categories = createDefaultCategories();
-  const entries = (Array.isArray(bakedManifest) ? bakedManifest : []) as MergedGiftEntry[];
+  const entries = bakedManifest;
   const cdnBaseUrl =
     typeof (mediaConfig as {cdnBaseUrl?: string})?.cdnBaseUrl === 'string'
       ? (mediaConfig as {cdnBaseUrl: string}).cdnBaseUrl.trim().replace(/\/+$/, '')

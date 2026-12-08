@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import {useEffect, useRef, useState} from 'react';
+import {GIFT_PARTS_INFO, GIFTS_PER_FOLDER_LIMIT} from '../data/embeddedGifts';
 import type {
   AppLanguage,
   Category,
@@ -1633,33 +1634,70 @@ export function DevDashboard({
 
       {/* TAB 4: LIVE MANIFEST JSON */}
       {activeTab === 'manifest' && (
-        <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] overflow-hidden">
-          <div className="px-5 py-3.5 bg-[#070B14] border-b border-white/[0.07] flex items-center justify-between gap-3">
-            <p className="text-xs text-slate-300">
-              {isAr
-                ? 'ملف الهدايا المدمجة فعلياً داخل المشروع (يُقرأ تلقائياً في النسخة المنشورة)'
-                : 'Live merged gifts registry saved to disk and served in published builds'}
-            </p>
-            <button
-              type="button"
-              onClick={handleCopyManifest}
-              className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              {copiedManifest ? (
-                <Check className="w-3.5 h-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="w-3.5 h-3.5" />
-              )}
-              <span>{copiedManifest ? (isAr ? 'نُسخ' : 'Copied') : 'JSON'}</span>
-            </button>
+        <div className="space-y-4">
+          <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-white">
+                {isAr
+                  ? `تقسيم الكود المتناسق (${GIFT_PARTS_INFO.length} فولدرات · حد أقصى ${GIFTS_PER_FOLDER_LIMIT} لكل فولدر)`
+                  : `Balanced Code Shards (${GIFT_PARTS_INFO.length} folders · max ${GIFTS_PER_FOLDER_LIMIT}/folder)`}
+              </p>
+              <span className="font-code text-[11px] text-[#5EEAD4]">
+                src/data/gift-parts/
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {GIFT_PARTS_INFO.map((shard) => (
+                <div
+                  key={shard.partId}
+                  className="rounded-lg bg-[#05080F] border border-white/[0.08] px-3.5 py-2.5 flex items-center justify-between gap-3"
+                >
+                  <div className="min-w-0">
+                    <p className="font-code text-xs font-bold text-[#5EEAD4]" dir="ltr">
+                      {shard.partId}
+                    </p>
+                    <p className="font-code text-[10px] text-slate-400 truncate mt-0.5" dir="ltr">
+                      {shard.firstId && shard.lastId
+                        ? `${shard.firstId} → ${shard.lastId}`
+                        : shard.folderPath}
+                    </p>
+                  </div>
+                  <span className="font-code text-xs font-bold text-white bg-white/[0.06] px-2 py-1 rounded-md shrink-0 tabular-nums">
+                    {shard.count}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
-          <div className="p-5 bg-[#05080F]">
-            <pre
-              className="font-code text-xs leading-relaxed text-slate-300 overflow-x-auto max-h-[520px]"
-              dir="ltr"
-            >
-              {manifestText}
-            </pre>
+
+          <div className="rounded-xl border border-white/[0.08] bg-[#0A101B] overflow-hidden">
+            <div className="px-5 py-3.5 bg-[#070B14] border-b border-white/[0.07] flex items-center justify-between gap-3">
+              <p className="text-xs text-slate-300">
+                {isAr
+                  ? 'ملف الهدايا المدمجة فعلياً داخل المشروع (يُقرأ تلقائياً في النسخة المنشورة)'
+                  : 'Live merged gifts registry saved to disk and served in published builds'}
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyManifest}
+                className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedManifest ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                <span>{copiedManifest ? (isAr ? 'نُسخ' : 'Copied') : 'JSON'}</span>
+              </button>
+            </div>
+            <div className="p-5 bg-[#05080F]">
+              <pre
+                className="font-code text-xs leading-relaxed text-slate-300 overflow-x-auto max-h-[520px]"
+                dir="ltr"
+              >
+                {manifestText}
+              </pre>
+            </div>
           </div>
         </div>
       )}

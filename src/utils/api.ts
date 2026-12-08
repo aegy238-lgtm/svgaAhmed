@@ -143,13 +143,19 @@ export async function fetchLibrary(): Promise<LibraryData> {
         if (!embedded) return gift;
 
         if (!data.isDevMode || gift.videoAvailable === false) {
+          const recoveredUrl =
+            gift.videoAvailable === false
+              ? embedded.embeddedVideoUrl || gift.videoUrl
+              : gift.videoUrl || embedded.embeddedVideoUrl;
           return {
             ...gift,
-            videoUrl: gift.videoUrl || embedded.embeddedVideoUrl,
-            fallbackVideoUrl: gift.fallbackVideoUrl,
+            videoUrl: recoveredUrl,
+            fallbackVideoUrl: gift.fallbackVideoUrl || (recoveredUrl !== embedded.embeddedVideoUrl ? embedded.embeddedVideoUrl : undefined),
             thumbnailUrl: null,
             coverTime: gift.coverTime ?? embedded.coverTime,
-            videoAvailable: Boolean(gift.videoUrl || embedded.embeddedVideoUrl) || gift.videoAvailable,
+            merged: true,
+            mergedFilePath: gift.mergedFilePath || embedded.file,
+            videoAvailable: Boolean(recoveredUrl) || gift.videoAvailable,
           };
         }
 

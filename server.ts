@@ -8,7 +8,14 @@ import {fileURLToPath} from 'url';
 import {createServer as createViteServer} from 'vite';
 import zlib from 'zlib';
 import {optimizeMp4WithQualityGuard, probeMp4} from './server/videoOptimizer.ts';
+import {
+  areEmbeddedShardsInSync,
+  getGiftShardsSummary,
+  parseShardedEmbeddedGiftsFromDisk,
+  writeShardedGiftManifestFiles,
+} from './server/giftShards.ts';
 import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
+import {EMBEDDED_GIFTS as BAKED_EMBEDDED_GIFTS} from './src/data/embeddedGifts.ts';
 import type {
   Category,
   Gift,
@@ -97,8 +104,15 @@ function sanitizeCoverTime(input: unknown): number | undefined {
 }
 
 function ensureDirectories() {
+  if (process.env.NODE_ENV === 'production' || process.env.FORCE_PUBLISHED_MODE === 'true') {
+    return;
+  }
   for (const dir of [STORAGE_DIR, PUBLIC_DIR, SRC_DATA_DIR]) {
-    fs.mkdirSync(dir, {recursive: true});
+    try {
+      fs.mkdirSync(dir, {recursive: true});
+    } catch {
+      // Ignore directory creation errors on restricted filesystems
+    }
   }
 }
 
@@ -140,72 +154,70 @@ function readJsonManifestArray(filePath: string): MergedGiftEntry[] | null {
 }
 
 function parseEmbeddedGiftsFromDisk(): MergedGiftEntry[] {
+  return parseShardedEmbeddedGiftsFromDisk(ROOT_DIR);
+}
+
+function getBakedManifestFallback(): MergedGiftEntry[] {
+  return BAKED_EMBEDDED_GIFTS.map((entry) => ({
+    id: entry.id,
+    name: entry.name,
+    format: 'mp4' as const,
+    file: entry.file || entry.embeddedVideoUrl,
+    thumbnail: null,
+    coverTime: entry.coverTime,
+    categoryId: entry.categoryId || 'animated-gifts',
+    size: entry.size || 0,
+    originalSize: entry.originalSize || entry.size || 0,
+    optimized: Boolean(entry.optimized),
+    savedPercent: entry.savedPercent || 0,
+    duration: entry.duration || 0,
+    width: entry.width,
+    height: entry.height,
+    featured: Boolean(entry.featured),
+    sourceType: entry.sourceType === 'local' ? 'local' : 'external',
+    mergedAt: entry.mergedAt,
+  }));
+}
+
+function canWriteDiskState(): boolean {
+  return process.env.NODE_ENV !== 'production' && process.env.FORCE_PUBLISHED_MODE !== 'true';
+}
+
+function tryAtomicWriteJson(filePath: string, data: unknown, pretty = true) {
+  if (!canWriteDiskState()) return;
   try {
-    if (!fs.existsSync(SRC_EMBEDDED_TS_PATH)) return [];
-    const content = fs.readFileSync(SRC_EMBEDDED_TS_PATH, 'utf8');
-    const match = content.match(/const RAW:\s*CompactDirectTuple\[\]\s*=\s*\[([\s\S]*?)\];/);
-    if (!match) return [];
-    const entries: MergedGiftEntry[] = [];
-    for (const rawLine of match[1].split('\n')) {
-      const trimmed = rawLine.trim().replace(/,$/, '');
-      if (!trimmed.startsWith('[')) continue;
-      try {
-        const tuple = JSON.parse(trimmed) as unknown[];
-        if (!Array.isArray(tuple) || tuple.length < 10) continue;
-        const [id, name, categoryId, file, size, duration, width, height, mergedAt, flags, coverTime] =
-          tuple;
-        if (typeof id !== 'string' || !GIFT_ID_REGEX.test(id)) continue;
-        if (typeof file !== 'string' || !file) continue;
-        const flagNum = Number(flags || 0);
-        const isLocal = (flagNum & 2) !== 0 && !/^https?:\/\//i.test(file);
-        entries.push({
-          id,
-          name: typeof name === 'string' && name ? name : id,
-          format: 'mp4',
-          file,
-          thumbnail: null,
-          categoryId: typeof categoryId === 'string' && categoryId ? categoryId : 'animated-gifts',
-          size: Number(size || 0),
-          originalSize: Number(size || 0),
-          optimized: false,
-          savedPercent: 0,
-          duration: Number(duration || 0),
-          coverTime: Number(coverTime || 0) > 0 ? Number(coverTime) : undefined,
-          width: Number(width || 0) || undefined,
-          height: Number(height || 0) || undefined,
-          featured: (flagNum & 1) !== 0,
-          sourceType: isLocal ? 'local' : 'external',
-          mergedAt: typeof mergedAt === 'string' && mergedAt ? mergedAt : new Date().toISOString(),
-        });
-      } catch {
-        // Ignore malformed tuple line
-      }
-    }
-    return entries;
+    atomicWriteJson(filePath, data, pretty);
   } catch {
-    return [];
+    // Ignore write errors on read-only environments
   }
 }
 
 function readManifest(): MergedGiftEntry[] {
   const publicEntries = readJsonManifestArray(PUBLIC_MANIFEST_PATH);
   const srcJsonEntries = readJsonManifestArray(SRC_GIFTS_JSON_PATH);
+  const shardEntries = parseEmbeddedGiftsFromDisk();
 
-  // If public/gifts-manifest.json is missing or empty, recover from src/data/gifts.json or embeddedGifts.ts
+  // If public/gifts-manifest.json is missing or empty, recover from src/data/gifts.json, sharded parts, or baked fallback
   if (!publicEntries || publicEntries.length === 0) {
     const recovered =
-      srcJsonEntries && srcJsonEntries.length > 0 ? srcJsonEntries : parseEmbeddedGiftsFromDisk();
+      srcJsonEntries && srcJsonEntries.length > 0
+        ? srcJsonEntries
+        : shardEntries.length > 0
+          ? shardEntries
+          : publicEntries === null && srcJsonEntries === null
+            ? getBakedManifestFallback()
+            : [];
     if (recovered.length > 0) {
-      atomicWriteJson(PUBLIC_MANIFEST_PATH, recovered, false);
+      tryAtomicWriteJson(PUBLIC_MANIFEST_PATH, recovered, false);
       return recovered;
     }
     if (publicEntries === null) {
-      atomicWriteJson(PUBLIC_MANIFEST_PATH, []);
+      tryAtomicWriteJson(PUBLIC_MANIFEST_PATH, []);
     }
     return [];
   }
 
-  // Reconcile missing entries if src/data/gifts.json or embeddedGifts.ts holds newer uploads from a partial import
+  // Reconcile missing entries if src/data/gifts.json or sharded parts hold newer uploads from a partial import
   const merged = [...publicEntries];
   const seen = new Set(merged.map((e) => e.id));
   let changed = false;
@@ -220,9 +232,8 @@ function readManifest(): MergedGiftEntry[] {
     }
   }
 
-  const embeddedEntries = parseEmbeddedGiftsFromDisk();
-  if (embeddedEntries.length > merged.length) {
-    for (const entry of embeddedEntries) {
+  if (shardEntries.length > merged.length) {
+    for (const entry of shardEntries) {
       if (!seen.has(entry.id)) {
         seen.add(entry.id);
         merged.push(entry);
@@ -232,7 +243,7 @@ function readManifest(): MergedGiftEntry[] {
   }
 
   if (changed) {
-    atomicWriteJson(PUBLIC_MANIFEST_PATH, merged, false);
+    tryAtomicWriteJson(PUBLIC_MANIFEST_PATH, merged, false);
   }
   return merged;
 }
@@ -306,78 +317,20 @@ function resolveWithCdn(relativeOrUrl: string | null | undefined, cdnBaseUrl: st
 }
 
 function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
-  const rows: string[] = [];
-
-  for (const entry of entries) {
-    if (!GIFT_ID_REGEX.test(entry.id)) continue;
-
-    const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file);
-    if (!isExternal) {
+  writeShardedGiftManifestFiles({
+    rootDir: ROOT_DIR,
+    entries,
+    filterLocalEntry: (entry) => {
       const existingVideo = findValidGiftVideo(entry.id, `${entry.id}.mp4`);
-      if (!existingVideo) {
-        continue;
-      }
+      if (!existingVideo) return false;
       const publicVideoPath = resolveSafePath(MERGED_GIFTS_DIR, `${entry.id}.mp4`);
       if (!fs.existsSync(publicVideoPath) && existingVideo !== publicVideoPath) {
         fs.mkdirSync(MERGED_GIFTS_DIR, {recursive: true});
         fs.copyFileSync(existingVideo, publicVideoPath);
       }
-    }
-
-    const directFile = isExternal ? entry.file : `/gifts/${entry.id}.mp4`;
-    const flags = (entry.featured ? 1 : 0) | (!isExternal ? 2 : 0);
-
-    rows.push(
-      `  [${JSON.stringify(entry.id)},${JSON.stringify(entry.name)},${JSON.stringify(entry.categoryId || 'animated-gifts')},${JSON.stringify(directFile)},${Number(entry.size || 0)},${Number(entry.duration || 0)},${Number(entry.width || 0)},${Number(entry.height || 0)},${JSON.stringify(entry.mergedAt || '')},${flags},${Number(entry.coverTime || 0)}],`,
-    );
-  }
-
-  const lines = [
-    '// Auto-generated by AHMED GIFT LIBRARY (compact direct media manifest).',
-    "import type {MergedGiftEntry} from '../types/gift';",
-    '',
-    'export interface EmbeddedGiftEntry extends MergedGiftEntry {',
-    '  embeddedVideoUrl: string;',
-    '  embeddedThumbnailUrl: string | null;',
-    '}',
-    '',
-    'type CompactDirectTuple = [string, string, string, string, number, number, number, number, string, number, number];',
-    '',
-    'const RAW: CompactDirectTuple[] = [',
-    ...rows,
-    '];',
-    '',
-    'export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = RAW.map(',
-    '  ([id, name, categoryId, file, size, duration, width, height, mergedAt, flags, coverTime]) => {',
-    '    return {',
-    '      id,',
-    '      name,',
-    "      format: 'mp4',",
-    '      file,',
-    '      thumbnail: null,',
-    '      embeddedVideoUrl: file,',
-    '      embeddedThumbnailUrl: null,',
-    '      categoryId,',
-    '      size,',
-    '      originalSize: size,',
-    '      optimized: false,',
-    '      savedPercent: 0,',
-    '      duration,',
-    '      coverTime: coverTime > 0 ? coverTime : undefined,',
-    '      width: width || undefined,',
-    '      height: height || undefined,',
-    '      featured: (flags & 1) !== 0,',
-    "      sourceType: (flags & 2) !== 0 ? 'local' : 'external',",
-    '      mergedAt,',
-    '    };',
-    '  },',
-    ');',
-    '',
-  ];
-
-  const tmpPath = `${SRC_EMBEDDED_TS_PATH}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, lines.join('\n'), 'utf8');
-  fs.renameSync(tmpPath, SRC_EMBEDDED_TS_PATH);
+      return true;
+    },
+  });
 }
 
 function writeManifest(entries: MergedGiftEntry[]) {
@@ -397,30 +350,7 @@ function isSrcGiftsJsonInSync(entries: MergedGiftEntry[]): boolean {
 }
 
 function isEmbeddedModuleInSync(entries: MergedGiftEntry[]): boolean {
-  try {
-    if (!fs.existsSync(SRC_EMBEDDED_TS_PATH)) return false;
-    const content = fs.readFileSync(SRC_EMBEDDED_TS_PATH, 'utf8');
-    if (
-      !content.includes(
-        'type CompactDirectTuple = [string, string, string, string, number, number, number, number, string, number, number];',
-      )
-    ) {
-      return false;
-    }
-    if (content.includes('/api/stream/') || content.includes('/thumbnails/')) return false;
-    for (const entry of entries) {
-      if (!content.includes(`[${JSON.stringify(entry.id)},`)) {
-        return false;
-      }
-    }
-    const idCount = Array.from(content.matchAll(/\["(GIFT_\d{6,})",/g)).length;
-    if (idCount !== entries.length) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
+  return areEmbeddedShardsInSync(ROOT_DIR, entries);
 }
 
 function readLibrary(): StoredLibrary {
@@ -434,7 +364,7 @@ function readLibrary(): StoredLibrary {
       categories: DEFAULT_CATEGORIES.map((c) => ({...c, createdAt: now})),
       gifts: [],
     };
-    atomicWriteJson(DB_PATH, initial);
+    tryAtomicWriteJson(DB_PATH, initial);
     return initial;
   }
 
@@ -1228,7 +1158,10 @@ async function startServer() {
     res.json({
       filePath: 'public/gifts-manifest.json',
       codePath: 'src/data/embeddedGifts.ts',
+      partsDir: 'src/data/gift-parts/',
+      publicPartsDir: 'public/gifts-parts/',
       giftsDir: 'public/gifts/',
+      shards: getGiftShardsSummary(ROOT_DIR),
       entries: readManifest(),
     });
   });

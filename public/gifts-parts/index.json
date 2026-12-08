@@ -1,0 +1,23 @@
+{
+  "maxPerFolder": 300,
+  "totalGifts": 529,
+  "totalFolders": 2,
+  "folders": [
+    {
+      "partId": "part-01",
+      "folderPath": "src/data/gift-parts/part-01",
+      "publicJsonPath": "public/gifts-parts/part-01.json",
+      "count": 265,
+      "firstId": "GIFT_000001",
+      "lastId": "GIFT_000267"
+    },
+    {
+      "partId": "part-02",
+      "folderPath": "src/data/gift-parts/part-02",
+      "publicJsonPath": "public/gifts-parts/part-02.json",
+      "count": 264,
+      "firstId": "GIFT_000268",
+      "lastId": "GIFT_000531"
+    }
+  ]
+}
