@@ -244,4 +244,7 @@ export const GIFT_PART_TUPLES: CompactDirectTuple[] = [
   ["GIFT_000230","dddccc.50","animated-gifts","https://basepic.com/nVtY4WCT/dddccc.50.mp4",2380819,6.02,332,720,"2026-12-08T15:05:30.310Z",0,0],
   ["GIFT_000231","dddccc.51","animated-gifts","https://basepic.com/hVXMddFu/dddccc.51.mp4",3840496,11.2,332,720,"2026-12-08T15:05:29.310Z",0,0],
   ["GIFT_000232","dddccc.52","animated-gifts","https://basepic.com/4TMHhr5J/dddccc.52.mp4",3858911,10.77,332,720,"2026-12-08T15:05:28.310Z",0,0],
+  ["GIFT_000925","🎁 قسم الهدايا (dddccc.2)","gift-section","https://basepic.com/9EGN95Bd/dddccc.2.mp4",2230475,6.2,404,720,"2026-12-11T08:00:00.000Z",1,0],
+  ["GIFT_000926","🎁 قسم الهدايا (dddccc.1)","gift-section","https://basepic.com/NmPpVJs5/dddccc.1.mp4",3691226,10.01,332,720,"2026-12-11T08:00:00.000Z",1,0],
+  ["GIFT_000927","🎁 قسم الهدايا (dddccc.3)","gift-section","https://basepic.com/x4RErZWs/dddccc.3.mp4",3069680,8,332,720,"2026-12-11T08:00:00.000Z",1,0],
 ];

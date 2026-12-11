@@ -4,6 +4,7 @@ import {
   Crown,
   Flame,
   Frame,
+  Gift as GiftIcon,
   Layers,
   LayoutGrid,
   MessageSquare,
@@ -28,6 +29,8 @@ function getCategoryIcon(catId: string) {
   switch (catId) {
     case 'animated-gifts':
       return Flame;
+    case 'gift-section':
+      return GiftIcon;
     case 'cars':
       return Car;
     case 'entry-effects':

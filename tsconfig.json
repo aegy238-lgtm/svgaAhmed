@@ -26,5 +26,13 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "api/**/*.ts",
+    "server.ts",
+    "worker.ts",
+    "scripts/**/*.ts"
+  ],
+  "exclude": ["dist", "remix-giftsync-pro"]
 }

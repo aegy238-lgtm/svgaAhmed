@@ -20,6 +20,8 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
+import {GiftsSection} from './components/GiftsSection';
+import {VipSection} from './components/VipSection';
 import {prewarmEmbeddedCoverShards} from './data/embeddedCovers';
 
 const FoldersMenuModal = lazy(() =>
@@ -908,6 +910,24 @@ export default function App() {
               lang={lang}
               gifts={gifts}
               categoryMap={categoryMap}
+              boxIds={boxIdSet}
+              onOpenPreview={(g) => openLightboxForGift(g, gifts)}
+              onToggleBox={toggleGiftInBox}
+            />
+
+            {/* SPECIAL GIFTS SECTION: 🎁 قسم الهدايا */}
+            <GiftsSection
+              lang={lang}
+              gifts={gifts}
+              boxIds={boxIdSet}
+              onOpenPreview={(g) => openLightboxForGift(g, gifts)}
+              onToggleBox={toggleGiftInBox}
+            />
+
+            {/* VIP SECTION: قسم الـ VIP ❤️ */}
+            <VipSection
+              lang={lang}
+              gifts={gifts}
               boxIds={boxIdSet}
               onOpenPreview={(g) => openLightboxForGift(g, gifts)}
               onToggleBox={toggleGiftInBox}

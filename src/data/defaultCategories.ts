@@ -2,6 +2,7 @@ import type {Category} from '../types/gift';
 
 export const DEFAULT_CATEGORIES_BASE: Omit<Category, 'createdAt'>[] = [
   {id: 'animated-gifts', name: 'الهدايا المتحركة', nameEn: 'Animated Gifts', isDefault: true},
+  {id: 'gift-section', name: '🎁 قسم الهدايا', nameEn: 'Gifts Section', isDefault: true},
   {id: 'cars', name: 'السيارات', nameEn: 'Cars', isDefault: true},
   {id: 'entry-effects', name: 'تأثيرات الدخول', nameEn: 'Entry Effects', isDefault: true},
   {id: 'avatar-frames', name: 'إطارات الصور', nameEn: 'Avatar Frames', isDefault: true},
