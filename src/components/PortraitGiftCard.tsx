@@ -13,6 +13,7 @@ interface PortraitGiftCardProps {
   onOpenPreview: (gift: Gift) => void;
   onToggleBox: (gift: Gift) => void;
   compact?: boolean;
+  lazy?: boolean;
 }
 
 export function PortraitGiftCard({
@@ -23,6 +24,7 @@ export function PortraitGiftCard({
   onOpenPreview,
   onToggleBox,
   compact = false,
+  lazy = true,
 }: PortraitGiftCardProps) {
   const isAr = lang === 'ar';
   const [hovered, setHovered] = useState(false);
@@ -44,10 +46,10 @@ export function PortraitGiftCard({
       className={`gift-card-perf group flex flex-col rounded-lg sm:rounded-xl bg-[#0A101B] border transition-all duration-200 overflow-hidden ${
         inBox
           ? 'border-[#2DD4BF]/50 shadow-[0_0_24px_rgba(45,212,191,0.08)]'
-          : 'border-white/[0.08] hover:border-[#2DD4BF]/40'
+          : 'border-white/[0.08] hover:border-[#2DD4BF]/45 hover:shadow-[0_12px_32px_rgba(45,212,191,0.1)]'
       } ${compact ? 'w-[calc((100%-18px)/4)] min-w-[78px] sm:w-[205px] shrink-0' : 'w-full'}`}
     >
-      {/* Tall Vertical 9:14 Media Viewport — paused directly on a video frame from gift.videoUrl */}
+      {/* Tall Vertical 9:14 Media Viewport — paused directly on a midpoint frame from gift.videoUrl */}
       <div
         role="button"
         tabIndex={0}
@@ -64,32 +66,55 @@ export function PortraitGiftCard({
         aria-label={`${isAr ? 'معاينة' : 'Preview'} ${gift.name}`}
         className="relative aspect-[9/14] w-full bg-[#0B1525] overflow-hidden cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2DD4BF] select-none"
       >
-        <VideoFrameCover
-          gift={gift}
-          playing={hovered}
-          lazy={false}
-          className="w-full h-full object-cover"
-          fallback={
-            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">
-              <div className="w-11 h-11 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-2.5">
-                <Play className="w-4 h-4 fill-current mr-0.5" />
+        <div className="w-full h-full transition-transform duration-300 ease-out group-hover:scale-[1.03]">
+          <VideoFrameCover
+            gift={gift}
+            playing={hovered}
+            lazy={lazy}
+            className="w-full h-full object-cover"
+            fallback={
+              <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#0E1828] via-[#080E1A] to-[#04070D] p-4 text-center">
+                <div className="w-11 h-11 rounded-full bg-[#2DD4BF]/12 border border-[#2DD4BF]/30 text-[#2DD4BF] flex items-center justify-center mb-2.5">
+                  <Play className="w-4 h-4 fill-current mr-0.5" />
+                </div>
+                <Film className="w-4 h-4 text-slate-600 mb-1" />
+                <span className="font-code text-[10px] text-slate-400" dir="ltr">
+                  {gift.id}
+                </span>
               </div>
-              <Film className="w-4 h-4 text-slate-600 mb-1" />
-              <span className="font-code text-[10px] text-slate-400" dir="ltr">
-                {gift.id}
-              </span>
-            </div>
-          }
-        />
+            }
+          />
+        </div>
 
-        {/* Subtle Top Header Brand Watermark inside Card Frame */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-10 sm:h-14 bg-gradient-to-b from-black/70 to-transparent px-1.5 sm:px-3 pt-1.5 sm:pt-2.5 flex items-start justify-between">
-          <span className="font-code text-[6px] sm:text-[9px] tracking-[0.12em] sm:tracking-[0.14em] text-white/65 uppercase truncate">
+        {/* Subtle Top Header Brand Watermark & Live Status Indicator */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 h-10 sm:h-14 bg-gradient-to-b from-black/75 to-transparent px-1.5 sm:px-3 pt-1.5 sm:pt-2.5 flex items-start justify-between gap-1">
+          <span className="font-code text-[6px] sm:text-[9px] tracking-[0.12em] sm:tracking-[0.14em] text-white/70 uppercase truncate">
             AHMED EFFECTS
+          </span>
+          <span
+            className={`hidden sm:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/55 border text-[8px] font-code uppercase tracking-wider backdrop-blur-sm transition-colors ${
+              hovered
+                ? 'border-[#2DD4BF]/50 text-[#5EEAD4]'
+                : 'border-white/10 text-slate-300/80'
+            }`}
+          >
+            {hovered && <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />}
+            <span>{hovered ? 'PLAY' : 'MP4'}</span>
           </span>
         </div>
 
-        {/* Center Play Circle Affordance */}
+        {/* Subtle idle corner play badge (fades out on hover) */}
+        <div
+          className={`pointer-events-none absolute bottom-2 sm:bottom-2.5 end-2 sm:end-2.5 z-10 transition-opacity duration-200 ${
+            hovered ? 'opacity-0' : 'opacity-90'
+          }`}
+        >
+          <span className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-black/65 border border-white/20 text-white/90 flex items-center justify-center backdrop-blur-md shadow-md">
+            <Play className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current mr-0.5" />
+          </span>
+        </div>
+
+        {/* Center Play Circle Affordance on hover */}
         <div
           className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-200 ${
             hovered ? 'opacity-100' : 'opacity-0'

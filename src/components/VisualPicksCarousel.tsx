@@ -79,7 +79,7 @@ export function VisualPicksCarousel({
           ref={scrollRef}
           className="flex items-stretch gap-1.5 sm:gap-4 overflow-x-auto no-scrollbar pb-2"
         >
-          {picks.map((gift) => (
+          {picks.map((gift, idx) => (
             <PortraitGiftCard
               key={gift.id}
               gift={gift}
@@ -89,6 +89,7 @@ export function VisualPicksCarousel({
               onOpenPreview={onOpenPreview}
               onToggleBox={onToggleBox}
               compact
+              lazy={idx >= 4}
             />
           ))}
         </div>

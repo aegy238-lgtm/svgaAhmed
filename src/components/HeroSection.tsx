@@ -1,8 +1,8 @@
 import {Film, Play, Plus} from 'lucide-react';
-import {getEmbeddedCoverSync} from '../data/embeddedCovers';
+import {useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
-import {getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
+import {getPreferredPlayUrl} from '../utils/phoneCache';
 import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
 
@@ -30,6 +30,7 @@ export function HeroSection({
   onOpenUpload,
 }: HeroSectionProps) {
   const isAr = lang === 'ar';
+  const [hoveredSide, setHoveredSide] = useState<'left' | 'right' | null>(null);
 
   // Select up to 3 showcase gifts (prioritizing featured Visual Picks, then newest)
   const featuredList = gifts.filter((g) => g.featured);
@@ -128,18 +129,23 @@ export function HeroSection({
 
             {/* Left Flanking Recessed Card */}
             <div
-              onMouseEnter={() => sideLeftGift && warmVideoUrl(getPreferredPlayUrl(sideLeftGift))}
+              onMouseEnter={() => {
+                setHoveredSide('left');
+                if (sideLeftGift) warmVideoUrl(getPreferredPlayUrl(sideLeftGift));
+              }}
+              onMouseLeave={() => setHoveredSide((prev) => (prev === 'left' ? null : prev))}
               onPointerDown={() => sideLeftGift && warmVideoUrl(getPreferredPlayUrl(sideLeftGift))}
               onClick={() => sideLeftGift && onOpenGiftPreview(sideLeftGift)}
-              className={`flex flex-col absolute left-0 sm:left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+              className={`flex flex-col absolute left-0 sm:left-2 xl:left-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.1] overflow-hidden shadow-2xl opacity-90 hover:opacity-100 hover:border-[#2DD4BF]/50 transition-all duration-300 ${
                 sideLeftGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
               {sideLeftGift ? (
                 <VideoFrameCover
                   gift={sideLeftGift}
+                  playing={hoveredSide === 'left'}
                   lazy={false}
-                  className="w-full h-full object-cover opacity-80"
+                  className="w-full h-full object-cover"
                   fallback={
                     <div className="w-full h-full bg-gradient-to-b from-[#0E1B2A] via-[#09121F] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
                       <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#2DD4BF]/40 mb-1 sm:mb-2" />
@@ -162,18 +168,23 @@ export function HeroSection({
 
             {/* Right Flanking Recessed Card */}
             <div
-              onMouseEnter={() => sideRightGift && warmVideoUrl(getPreferredPlayUrl(sideRightGift))}
+              onMouseEnter={() => {
+                setHoveredSide('right');
+                if (sideRightGift) warmVideoUrl(getPreferredPlayUrl(sideRightGift));
+              }}
+              onMouseLeave={() => setHoveredSide((prev) => (prev === 'right' ? null : prev))}
               onPointerDown={() => sideRightGift && warmVideoUrl(getPreferredPlayUrl(sideRightGift))}
               onClick={() => sideRightGift && onOpenGiftPreview(sideRightGift)}
-              className={`flex flex-col absolute right-0 sm:right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.09] overflow-hidden shadow-2xl opacity-80 hover:opacity-100 hover:border-[#2DD4BF]/40 transition-all duration-300 ${
+              className={`flex flex-col absolute right-0 sm:right-2 xl:right-4 top-1/2 -translate-y-1/2 w-[84px] sm:w-[148px] h-[152px] sm:h-[255px] rounded-xl sm:rounded-2xl bg-[#0A101C]/90 border border-white/[0.1] overflow-hidden shadow-2xl opacity-90 hover:opacity-100 hover:border-[#2DD4BF]/50 transition-all duration-300 ${
                 sideRightGift ? 'cursor-pointer' : 'pointer-events-none'
               }`}
             >
               {sideRightGift ? (
                 <VideoFrameCover
                   gift={sideRightGift}
+                  playing={hoveredSide === 'right'}
                   lazy={false}
-                  className="w-full h-full object-cover opacity-80"
+                  className="w-full h-full object-cover"
                   fallback={
                     <div className="w-full h-full bg-gradient-to-b from-[#0E1F28] via-[#09131C] to-[#060911] flex flex-col items-center justify-center p-2 sm:p-4 text-center">
                       <Film className="w-4 h-4 sm:w-6 sm:h-6 text-[#10B981]/40 mb-1 sm:mb-2" />
@@ -213,7 +224,6 @@ export function HeroSection({
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}
-                        poster={getEmbeddedCoverSync(centerGift.id) || getStaticCoverUrl(centerGift)}
                         autoPlay
                         muted
                         loop

@@ -25,7 +25,7 @@ import {
   probeBackendDownloadSupport,
 } from '../utils/download';
 import {copyToClipboard, formatBytes} from '../utils/media';
-import {getPreferredPlayUrl, getStaticCoverUrl} from '../utils/phoneCache';
+import {getPreferredPlayUrl} from '../utils/phoneCache';
 import {pauseOtherWarmVideos, setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
 
 interface PhoneLightboxModalProps {
@@ -75,7 +75,7 @@ export function PhoneLightboxModal({
       : null;
 
   const [posterSrc, setPosterSrc] = useState<string | undefined>(() =>
-    gift ? getEmbeddedCoverSync(gift.id) || getStaticCoverUrl(gift) : undefined,
+    gift ? getEmbeddedCoverSync(gift.id) || undefined : undefined,
   );
 
   useEffect(() => {
@@ -87,7 +87,7 @@ export function PhoneLightboxModal({
     if (syncCover) {
       setPosterSrc(syncCover);
     } else {
-      setPosterSrc(getStaticCoverUrl(gift));
+      setPosterSrc(undefined);
       let cancelled = false;
       void loadEmbeddedCover(gift.id).then((uri) => {
         if (!cancelled && uri) setPosterSrc(uri);

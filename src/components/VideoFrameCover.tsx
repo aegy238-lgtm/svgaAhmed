@@ -1,17 +1,8 @@
 import {Film} from 'lucide-react';
-import {type ReactNode, useCallback, useEffect, useRef, useState} from 'react';
-import {getEmbeddedCoverSync, loadEmbeddedCover} from '../data/embeddedCovers';
+import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {Gift} from '../types/gift';
 import {computeGiftCoverTime} from '../utils/media';
-import {
-  getCachedCoverUrl,
-  getMemoryCoverUrl,
-  getSameOriginCoverUrl,
-  getStaticCoverUrl,
-  isCoverProxyLikelyAvailable,
-  saveCachedCoverBlob,
-} from '../utils/phoneCache';
 import {
   acquireCoverSlot,
   hasLoadedCover,
@@ -29,55 +20,9 @@ interface VideoFrameCoverProps {
   onFrameReady?: () => void;
 }
 
-function isSameOriginSrc(src?: string): boolean {
-  if (!src) return false;
-  if (src.startsWith('blob:') || src.startsWith('/')) return true;
-  if (typeof window === 'undefined') return false;
-  try {
-    return new URL(src).origin === window.location.origin;
-  } catch {
-    return false;
-  }
-}
-
-interface CanvasFrameCheck {
-  hasPixels: boolean;
-  isBright: boolean;
-}
-
-function inspectCanvasFrame(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-): CanvasFrameCheck {
-  try {
-    const imgData = ctx.getImageData(0, 0, w, h).data;
-    const cols = 10;
-    const rows = 10;
-    let totalSamples = 0;
-    let brightSamples = 0;
-    let opaqueSamples = 0;
-
-    for (let r = 0; r < rows; r += 1) {
-      const y = Math.min(h - 1, Math.floor(((r + 0.5) / rows) * h));
-      for (let c = 0; c < cols; c += 1) {
-        const x = Math.min(w - 1, Math.floor(((c + 0.5) / cols) * w));
-        const idx = (y * w + x) * 4;
-        const lum = imgData[idx] + imgData[idx + 1] + imgData[idx + 2];
-        const alpha = imgData[idx + 3];
-        totalSamples += 1;
-        if (alpha > 10) opaqueSamples += 1;
-        if (alpha > 10 && lum > 36) brightSamples += 1;
-      }
-    }
-
-    return {
-      hasPixels: opaqueSamples > 0,
-      isBright: totalSamples > 0 && brightSamples / totalSamples >= 0.03,
-    };
-  } catch {
-    return {hasPixels: false, isBright: false};
-  }
+function appendMediaFragment(src: string, coverTime: number): string {
+  if (!src || src.startsWith('blob:') || src.includes('#')) return src;
+  return `${src}#t=${coverTime}`;
 }
 
 export function VideoFrameCover({
@@ -90,116 +35,50 @@ export function VideoFrameCover({
   onFrameReady,
 }: VideoFrameCoverProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const imgRef = useRef<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playingRef = useRef(playing);
-  const capturingRef = useRef(false);
-  const retryStageRef = useRef(0);
-  const retryTimerRef = useRef<number | null>(null);
+  const seekIssuedRef = useRef(false);
+  const safetyTimerRef = useRef<number | null>(null);
 
   const explicitCoverTime =
     typeof gift?.coverTime === 'number' && Number.isFinite(gift.coverTime) && gift.coverTime > 0
       ? gift.coverTime
       : null;
-  const coverTimeRef = useRef(
-    explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0,
-  );
 
-  const initialEmbedded = gift ? getEmbeddedCoverSync(gift.id) : null;
-  const initialMemory = gift ? getMemoryCoverUrl(gift.id) : null;
-  const frameReadyRef = useRef(Boolean(initialEmbedded || initialMemory));
-
-  const [embeddedCoverUrl, setEmbeddedCoverUrl] = useState<string | null>(initialEmbedded);
-  const [embeddedShardChecked, setEmbeddedShardChecked] = useState(() =>
-    Boolean(initialEmbedded),
+  const initialCoverTime = useMemo(
+    () => computeGiftCoverTime(gift?.duration, explicitCoverTime),
+    [gift?.duration, explicitCoverTime],
   );
-  const [cachedCoverUrl, setCachedCoverUrl] = useState<string | null>(initialMemory);
-  const [staticCoverFailed, setStaticCoverFailed] = useState(false);
-  const [serverCoverFailed, setServerCoverFailed] = useState(false);
+  const coverTimeRef = useRef(initialCoverTime);
+  const frameReadyRef = useRef(false);
+
   const [hasEntered, setHasEntered] = useState(!lazy);
   const [slotGranted, setSlotGranted] = useState(
     () => !lazy || (gift ? hasLoadedCover(gift.id) : false),
   );
-  const [frameReady, setFrameReady] = useState(() =>
-    Boolean(initialEmbedded || initialMemory),
-  );
+  const [frameReady, setFrameReady] = useState(false);
 
   playingRef.current = playing;
 
-  const clearRetryTimer = useCallback(() => {
-    if (retryTimerRef.current !== null && typeof window !== 'undefined') {
-      window.clearTimeout(retryTimerRef.current);
-      retryTimerRef.current = null;
+  const clearSafetyTimer = useCallback(() => {
+    if (safetyTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
     }
   }, []);
 
-  useEffect(() => clearRetryTimer, [clearRetryTimer]);
+  useEffect(() => clearSafetyTimer, [clearSafetyTimer]);
 
-  // 1) Resolve cover directly from baked source-code shards first (zero network/black risk)
-  // 2) Also hydrate from phone CacheStorage if locally captured
+  // Reset state whenever gift changes
   useEffect(() => {
-    setStaticCoverFailed(false);
-    setServerCoverFailed(false);
-    if (!gift) {
-      setEmbeddedCoverUrl(null);
-      setEmbeddedShardChecked(true);
-      setCachedCoverUrl(null);
-      return;
-    }
+    clearSafetyTimer();
+    seekIssuedRef.current = false;
+    coverTimeRef.current = initialCoverTime;
+    frameReadyRef.current = false;
+    setFrameReady(false);
+  }, [gift?.id, initialCoverTime, clearSafetyTimer]);
 
-    const syncEmbedded = getEmbeddedCoverSync(gift.id);
-    if (syncEmbedded) {
-      setEmbeddedCoverUrl(syncEmbedded);
-      setEmbeddedShardChecked(true);
-      frameReadyRef.current = true;
-      setFrameReady(true);
-      rememberLoadedCover(gift.id);
-      return;
-    }
-
-    const syncMem = getMemoryCoverUrl(gift.id);
-    if (syncMem) {
-      setCachedCoverUrl(syncMem);
-      setEmbeddedCoverUrl(null);
-      setEmbeddedShardChecked(true);
-      frameReadyRef.current = true;
-      setFrameReady(true);
-      rememberLoadedCover(gift.id);
-      return;
-    }
-
-    setEmbeddedCoverUrl(null);
-    setEmbeddedShardChecked(false);
-    setCachedCoverUrl(null);
-
-    let cancelled = false;
-    void loadEmbeddedCover(gift.id).then((dataUri) => {
-      if (cancelled) return;
-      setEmbeddedShardChecked(true);
-      if (dataUri) {
-        setEmbeddedCoverUrl(dataUri);
-        frameReadyRef.current = true;
-        setFrameReady(true);
-        rememberLoadedCover(gift.id);
-        onFrameReady?.();
-      }
-    });
-
-    void getCachedCoverUrl(gift.id).then((url) => {
-      if (cancelled || !url) return;
-      setCachedCoverUrl(url);
-      frameReadyRef.current = true;
-      setFrameReady(true);
-      rememberLoadedCover(gift.id);
-      onFrameReady?.();
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [gift?.id]);
-
-  // Only used if falling back all the way to <video> extraction (newly added unbaked gifts)
+  // Viewport intersection observer for lazy grid/drawer cards
   useEffect(() => {
     if (!lazy) {
       setHasEntered(true);
@@ -217,34 +96,15 @@ export function VideoFrameCover({
           observer.disconnect();
         }
       },
-      {rootMargin: '260px'},
+      {rootMargin: '380px'},
     );
     observer.observe(el);
     return () => observer.disconnect();
   }, [lazy, gift?.id]);
 
-  const hasBakedOrCached = Boolean(embeddedCoverUrl || cachedCoverUrl);
-  // Only try static /covers or /api/cover after confirming the gift is not in code shards
-  const useStaticCoverImg =
-    Boolean(gift) && embeddedShardChecked && !hasBakedOrCached && !staticCoverFailed;
-  const useServerCoverImg =
-    Boolean(gift) &&
-    embeddedShardChecked &&
-    !hasBakedOrCached &&
-    staticCoverFailed &&
-    !serverCoverFailed &&
-    isCoverProxyLikelyAvailable();
-
-  const needsVideoFallback =
-    Boolean(gift) &&
-    !playing &&
-    embeddedShardChecked &&
-    !hasBakedOrCached &&
-    staticCoverFailed &&
-    (!isCoverProxyLikelyAvailable() || serverCoverFailed);
-
+  // Concurrency slot limiter so visible cards load frames crisply without saturating mobile/desktop connections
   useEffect(() => {
-    if (!gift || (!playing && !needsVideoFallback)) {
+    if (!gift) {
       setSlotGranted(false);
       return;
     }
@@ -260,17 +120,22 @@ export function VideoFrameCover({
     return acquireCoverSlot(gift.id, priority, () => {
       setSlotGranted(true);
     });
-  }, [gift?.id, hasEntered, playing, lazy, needsVideoFallback]);
+  }, [gift?.id, hasEntered, playing, lazy]);
 
-  const shouldEnableVideo =
-    Boolean(gift) && (playing || (needsVideoFallback && hasEntered && slotGranted));
+  const shouldEnableVideo = Boolean(gift) && (playing || (hasEntered && slotGranted));
 
   const {activeSrc, failed, handleVideoError, markPlaybackStarted} = useResilientVideo({
     gift,
     enabled: shouldEnableVideo,
   });
 
-  const markReady = useCallback(() => {
+  const videoSrc = useMemo(
+    () => (activeSrc ? appendMediaFragment(activeSrc, initialCoverTime) : undefined),
+    [activeSrc, initialCoverTime],
+  );
+
+  const revealFrame = useCallback(() => {
+    clearSafetyTimer();
     if (gift) {
       rememberLoadedCover(gift.id);
     }
@@ -279,50 +144,26 @@ export function VideoFrameCover({
       setFrameReady(true);
       onFrameReady?.();
     }
-  }, [gift, onFrameReady]);
+  }, [gift, onFrameReady, clearSafetyTimer]);
 
-  const staticCoverSrc =
-    gift && useStaticCoverImg
-      ? explicitCoverTime !== null
-        ? `${getStaticCoverUrl(gift)}?t=${Number(explicitCoverTime.toFixed(2))}`
-        : getStaticCoverUrl(gift)
-      : undefined;
-  const serverCoverSrc =
-    gift && useServerCoverImg ? getSameOriginCoverUrl(gift) : undefined;
-  const imgSrc = embeddedCoverUrl || cachedCoverUrl || staticCoverSrc || serverCoverSrc;
-
-  useEffect(() => {
-    clearRetryTimer();
-    coverTimeRef.current =
-      explicitCoverTime !== null ? computeGiftCoverTime(gift?.duration, explicitCoverTime) : 0;
-    retryStageRef.current = 0;
-    capturingRef.current = false;
-    if (!hasBakedOrCached) {
-      const el = imgRef.current;
-      if (el && el.complete && el.naturalWidth > 0) {
-        frameReadyRef.current = true;
-        setFrameReady(true);
-      } else {
-        frameReadyRef.current = false;
-        setFrameReady(false);
-      }
+  const revealAfterPaint = useCallback(() => {
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(() => {
+        revealFrame();
+      });
+    } else {
+      revealFrame();
     }
-  }, [
-    gift?.id,
-    gift?.duration,
-    explicitCoverTime,
-    activeSrc,
-    hasBakedOrCached,
-    imgSrc,
-    clearRetryTimer,
-  ]);
+  }, [revealFrame]);
 
+  // Handle hover play / pause-return-to-cover-frame cleanly without reloading src
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeSrc || failed || !shouldEnableVideo) return;
+    if (!video || !videoSrc || failed || !shouldEnableVideo) return;
 
     if (playing) {
       video.preload = 'auto';
+      seekIssuedRef.current = false;
       if (video.readyState >= 1 && video.currentTime > 0.25) {
         try {
           video.currentTime = 0;
@@ -333,102 +174,23 @@ export function VideoFrameCover({
       void video.play().catch(() => {});
     } else {
       video.pause();
-      if (explicitCoverTime !== null && video.readyState >= 1) {
+      if (video.readyState >= 1) {
         const target = coverTimeRef.current;
-        if (Math.abs(video.currentTime - target) > 0.12) {
+        if (Math.abs(video.currentTime - target) > 0.2) {
+          seekIssuedRef.current = true;
           try {
             video.currentTime = target;
           } catch {
-            // Ignore seek errors before metadata is ready
+            seekIssuedRef.current = false;
           }
         }
       }
     }
-  }, [playing, activeSrc, failed, shouldEnableVideo, explicitCoverTime]);
-
-  const tryCaptureCoverImage = useCallback(
-    (video: HTMLVideoElement) => {
-      if (!gift || hasBakedOrCached || capturingRef.current || playingRef.current) return;
-      if (video.seeking || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
-        return;
-      }
-
-      try {
-        const targetW = 240;
-        const targetH = Math.max(120, Math.round((video.videoHeight / video.videoWidth) * targetW));
-        const canvas = document.createElement('canvas');
-        canvas.width = targetW;
-        canvas.height = targetH;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        ctx.drawImage(video, 0, 0, targetW, targetH);
-        const check = inspectCanvasFrame(ctx, targetW, targetH);
-
-        if (!check.hasPixels || !check.isBright) {
-          const stage = retryStageRef.current;
-          if (stage === 0) {
-            retryStageRef.current = 1;
-            clearRetryTimer();
-            retryTimerRef.current = window.setTimeout(() => {
-              if (videoRef.current === video && !playingRef.current && !hasBakedOrCached) {
-                tryCaptureCoverImage(video);
-              }
-            }, 90);
-            return;
-          }
-          if (stage === 1 && Number.isFinite(video.duration) && video.duration > 0.6) {
-            retryStageRef.current = 2;
-            try {
-              video.currentTime = computeGiftCoverTime(video.duration);
-            } catch {
-              // Ignore seek failure
-            }
-            return;
-          }
-          if (stage === 2 && Number.isFinite(video.duration) && video.duration > 0.3) {
-            retryStageRef.current = 3;
-            try {
-              video.currentTime = Math.min(0.2, video.duration * 0.2);
-            } catch {
-              // Ignore seek failure
-            }
-            return;
-          }
-
-          if (check.hasPixels) {
-            markReady();
-          }
-          return;
-        }
-
-        markReady();
-        capturingRef.current = true;
-        canvas.toBlob(
-          (blob) => {
-            capturingRef.current = false;
-            if (!blob || blob.size < 120) return;
-            void saveCachedCoverBlob(gift.id, blob).then((url) => {
-              if (url) {
-                setCachedCoverUrl(url);
-              }
-            });
-          },
-          'image/webp',
-          0.78,
-        );
-      } catch {
-        capturingRef.current = false;
-      }
-    },
-    [gift, hasBakedOrCached, clearRetryTimer, markReady],
-  );
+  }, [playing, videoSrc, failed, shouldEnableVideo]);
 
   return (
-    <div ref={containerRef} className="relative w-full h-full overflow-hidden">
-      {!gift ||
-      (failed && !imgSrc) ||
-      (shouldEnableVideo && !activeSrc && !imgSrc) ? (
+    <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[#070D18]">
+      {!gift || failed || (shouldEnableVideo && !videoSrc) ? (
         fallback ?? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#132238] via-[#0B1525] to-[#070D18]">
             <Film className="w-5 h-5 text-slate-500" />
@@ -436,137 +198,134 @@ export function VideoFrameCover({
         )
       ) : (
         <>
-          {!frameReady && !hasBakedOrCached && (
+          {/* Polished dark-glass loading state until exact cover frame is decoded */}
+          {!frameReady && (
             <div
-              className={`absolute inset-0 bg-gradient-to-b from-[#132238] via-[#0B1525] to-[#070D18] animate-pulse ${placeholderClassName}`}
+              className={`absolute inset-0 flex flex-col items-center justify-center bg-gradient-to-b from-[#0F1B2E] via-[#09111F] to-[#050912] ${placeholderClassName}`}
               aria-hidden="true"
-            />
+            >
+              <div className="w-8 h-8 rounded-full border border-[#2DD4BF]/25 bg-[#2DD4BF]/[0.06] flex items-center justify-center animate-pulse">
+                <Film className="w-3.5 h-3.5 text-[#2DD4BF]/60" />
+              </div>
+            </div>
           )}
 
-          {imgSrc && (
-            <img
-              ref={imgRef}
-              src={imgSrc}
-              alt=""
-              loading={lazy ? 'lazy' : 'eager'}
-              decoding={embeddedCoverUrl ? 'sync' : 'async'}
-              fetchPriority={lazy ? 'auto' : 'high'}
-              draggable={false}
-              onLoad={(e) => {
-                if (e.currentTarget.naturalWidth > 0) {
-                  markReady();
-                } else if (!hasBakedOrCached) {
-                  if (!staticCoverFailed && staticCoverSrc) {
-                    setStaticCoverFailed(true);
-                  } else if (serverCoverSrc) {
-                    setServerCoverFailed(true);
-                  }
-                }
-              }}
-              onError={() => {
-                if (embeddedCoverUrl) {
-                  setEmbeddedCoverUrl(null);
-                } else if (!cachedCoverUrl) {
-                  if (!staticCoverFailed && staticCoverSrc) {
-                    setStaticCoverFailed(true);
-                  } else if (serverCoverSrc) {
-                    setServerCoverFailed(true);
-                  }
-                }
-              }}
-              onContextMenu={(e) => e.preventDefault()}
-              onDragStart={(e) => e.preventDefault()}
-              className={`relative z-[1] ${className} bg-transparent pointer-events-none select-none`}
-            />
-          )}
-
-          {shouldEnableVideo && activeSrc && (
+          {shouldEnableVideo && videoSrc && (
             <video
               ref={videoRef}
-              key={`${gift.id}-${activeSrc}`}
-              src={activeSrc}
-              poster={imgSrc}
+              key={gift.id}
+              src={videoSrc}
               muted
               loop
               playsInline
-              preload="auto"
-              crossOrigin={isSameOriginSrc(activeSrc) ? 'anonymous' : undefined}
+              preload={playing || !frameReady ? 'auto' : 'metadata'}
               controlsList="nodownload noplaybackrate"
               disablePictureInPicture
               onContextMenu={(e) => e.preventDefault()}
               onDragStart={(e) => e.preventDefault()}
               onLoadedMetadata={(e) => {
                 const video = e.currentTarget;
-                if (explicitCoverTime !== null) {
-                  const realDuration =
-                    Number.isFinite(video.duration) && video.duration > 0
-                      ? video.duration
-                      : gift.duration;
-                  const target = computeGiftCoverTime(realDuration, explicitCoverTime);
-                  coverTimeRef.current = target;
-                  if (!playingRef.current && Math.abs(video.currentTime - target) > 0.12) {
+                const realDuration =
+                  Number.isFinite(video.duration) && video.duration > 0
+                    ? video.duration
+                    : gift.duration;
+                const target = computeGiftCoverTime(realDuration, explicitCoverTime);
+                coverTimeRef.current = target;
+
+                if (playingRef.current) {
+                  if (video.currentTime > 0.25) {
                     try {
-                      video.currentTime = target;
+                      video.currentTime = 0;
                     } catch {
                       // Ignore seek timing issues
                     }
-                    return;
+                  }
+                  void video.play().catch(() => {});
+                  return;
+                }
+
+                video.pause();
+                if (Math.abs(video.currentTime - target) > 0.22) {
+                  seekIssuedRef.current = true;
+                  try {
+                    video.currentTime = target;
+                  } catch {
+                    seekIssuedRef.current = false;
                   }
                 }
-                if (playingRef.current) {
-                  void video.play().catch(() => {});
-                } else if (!video.seeking && video.readyState >= 2) {
-                  video.pause();
-                  tryCaptureCoverImage(video);
+
+                // Safety guarantee: never leave a decoded video hidden if seeked event was coalesced
+                clearSafetyTimer();
+                if (typeof window !== 'undefined') {
+                  safetyTimerRef.current = window.setTimeout(() => {
+                    if (videoRef.current === video && video.readyState >= 2) {
+                      revealAfterPaint();
+                    }
+                  }, 2200);
                 }
               }}
               onLoadedData={(e) => {
                 markPlaybackStarted();
                 const video = e.currentTarget;
                 if (playingRef.current) {
-                  markReady();
-                  return;
-                }
-                if (explicitCoverTime !== null && Math.abs(video.currentTime - coverTimeRef.current) > 0.15) {
+                  revealAfterPaint();
                   return;
                 }
                 video.pause();
-                tryCaptureCoverImage(video);
+                if (
+                  !seekIssuedRef.current &&
+                  Math.abs(video.currentTime - coverTimeRef.current) <= 0.35
+                ) {
+                  revealAfterPaint();
+                } else if (Math.abs(video.currentTime - coverTimeRef.current) > 0.22) {
+                  seekIssuedRef.current = true;
+                  try {
+                    video.currentTime = coverTimeRef.current;
+                  } catch {
+                    seekIssuedRef.current = false;
+                    revealAfterPaint();
+                  }
+                }
               }}
               onCanPlay={(e) => {
                 markPlaybackStarted();
                 const video = e.currentTarget;
                 if (playingRef.current) {
-                  markReady();
+                  revealAfterPaint();
                   return;
                 }
-                if (!hasBakedOrCached && !frameReadyRef.current) {
+                if (
+                  !frameReadyRef.current &&
+                  !seekIssuedRef.current &&
+                  Math.abs(video.currentTime - coverTimeRef.current) <= 0.35
+                ) {
                   video.pause();
-                  tryCaptureCoverImage(video);
+                  revealAfterPaint();
                 }
               }}
               onPlaying={() => {
                 markPlaybackStarted();
                 if (playingRef.current) {
-                  markReady();
+                  revealAfterPaint();
                 }
               }}
               onSeeked={(e) => {
                 const video = e.currentTarget;
-                if (!playingRef.current) {
-                  video.pause();
-                  tryCaptureCoverImage(video);
+                seekIssuedRef.current = false;
+                if (playingRef.current) {
+                  revealAfterPaint();
+                  void video.play().catch(() => {});
                 } else {
-                  markReady();
+                  video.pause();
+                  revealAfterPaint();
                 }
               }}
               onError={() => {
+                clearSafetyTimer();
                 releaseCoverSlot(gift.id);
                 handleVideoError();
               }}
-              className={`${
-                imgSrc ? 'absolute inset-0 z-[2] ' : ''
-              }${className} bg-transparent pointer-events-none select-none transition-opacity duration-150 ${
+              className={`${className} bg-transparent pointer-events-none select-none transition-opacity duration-300 ${
                 frameReady ? 'opacity-100' : 'opacity-0'
               }`}
             />

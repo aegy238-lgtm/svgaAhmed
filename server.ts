@@ -1936,7 +1936,6 @@ async function startServer() {
 
         lib.gifts.unshift(gift);
         saveLibrary(lib);
-        void generateGiftCoverWebp(gift.id, gift.coverTime);
 
         res.status(201).json({
           message:
@@ -2103,7 +2102,6 @@ async function startServer() {
     saveLibrary(lib);
     if (req.body?.coverTime !== undefined) {
       invalidateGiftCoverCache(gift.id);
-      void generateGiftCoverWebp(gift.id, gift.coverTime, true);
     }
 
     if (gift.merged) {
@@ -2629,9 +2627,6 @@ async function startServer() {
     saveLibrary(lib);
     if (mergedCount > 0) {
       writeManifest(manifest);
-    }
-    for (const gift of createdGifts.slice(0, 24)) {
-      void generateGiftCoverWebp(gift.id, gift.coverTime);
     }
 
     res.status(201).json({

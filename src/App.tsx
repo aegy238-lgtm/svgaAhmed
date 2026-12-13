@@ -71,7 +71,6 @@ import {probeBackendDownloadSupport} from './utils/download';
 import {
   getPreferredPlayUrl,
   prewarmInitialGiftsInBackground,
-  probeCoverProxySupport,
   probeStreamProxySupport,
 } from './utils/phoneCache';
 import {
@@ -242,7 +241,6 @@ export default function App() {
       if (data.gifts.length > 0) {
         void probeBackendDownloadSupport(data.gifts[0].id);
         void probeStreamProxySupport(data.gifts[0].id);
-        void probeCoverProxySupport(data.gifts[0].id);
         prewarmInitialGiftsInBackground(data.gifts);
       }
     } catch (err) {
@@ -264,7 +262,6 @@ export default function App() {
           setLibrary(cached);
           void probeBackendDownloadSupport(cached.gifts[0].id);
           void probeStreamProxySupport(cached.gifts[0].id);
-          void probeCoverProxySupport(cached.gifts[0].id);
           prewarmInitialGiftsInBackground(cached.gifts);
         }
       } catch {
@@ -1103,7 +1100,7 @@ export default function App() {
                 ) : (
                   <>
                     <div className="grid grid-cols-4 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-1.5 sm:gap-4">
-                      {pageGifts.map((gift) => (
+                      {pageGifts.map((gift, idx) => (
                         <PortraitGiftCard
                           key={gift.id}
                           gift={gift}
@@ -1112,6 +1109,7 @@ export default function App() {
                           inBox={boxIdSet.has(gift.id)}
                           onOpenPreview={(g) => openLightboxForGift(g, filteredGifts)}
                           onToggleBox={toggleGiftInBox}
+                          lazy={idx >= 8}
                         />
                       ))}
                     </div>
