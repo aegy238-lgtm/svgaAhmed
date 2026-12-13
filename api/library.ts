@@ -49,13 +49,15 @@ function loadAllBakedEntries(): MergedGiftEntry[] {
 
   const fromEmbedded = Array.isArray(EMBEDDED_GIFTS) ? EMBEDDED_GIFTS : [];
   for (const item of fromEmbedded) {
-    if (item && typeof item.id === 'string') {
+    if (item && typeof item.id === 'string' && !byId.has(item.id)) {
+      if (item.categoryId === 'vip-badges') item.featured = false;
       byId.set(item.id, item);
     }
   }
 
   for (const item of readShardedJsonEntries()) {
     if (!byId.has(item.id)) {
+      if (item.categoryId === 'vip-badges') item.featured = false;
       byId.set(item.id, item);
     }
   }
@@ -64,6 +66,7 @@ function loadAllBakedEntries(): MergedGiftEntry[] {
   if (Array.isArray(fromGiftsJson)) {
     for (const item of fromGiftsJson) {
       if (item && typeof item.id === 'string' && !byId.has(item.id)) {
+        if (item.categoryId === 'vip-badges') item.featured = false;
         byId.set(item.id, item);
       }
     }

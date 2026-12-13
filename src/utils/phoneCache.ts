@@ -3,12 +3,14 @@ import type {Gift, LibraryData} from '../types/gift';
 const DB_NAME = 'ahmed_gift_library_db';
 const DB_VERSION = 1;
 const STORE_NAME = 'snapshots';
-const LIBRARY_KEY = 'latest_library_v1';
+const LIBRARY_KEY = 'latest_library_v4';
+const LEGACY_LIBRARY_KEYS = ['latest_library_v3', 'latest_library_v2', 'latest_library_v1'];
 
-const VIDEO_CACHE_NAME = 'ahmed-gifts-videos-v1';
-const COVER_CACHE_NAME = 'ahmed-gifts-covers-v2';
+const VIDEO_CACHE_NAME = 'ahmed-gifts-videos-v2';
+const COVER_CACHE_NAME = 'ahmed-gifts-covers-v3';
 const LEGACY_COVER_CACHE_NAME = 'ahmed-gifts-covers-v1';
-const VIDEO_META_STORAGE_KEY = 'ahmed_cached_videos_lru_v1';
+const VIDEO_META_STORAGE_KEY = 'ahmed_cached_videos_lru_v2';
+const CLEANUP_MARKER_KEY = 'ahmed_library_reset_v4_done';
 const MAX_CACHED_VIDEOS = 45;
 
 const memoryCoverUrls = new Map<string, string>();
@@ -21,10 +23,34 @@ let coverProxyAvailable: boolean | null = null;
 let coverProxyProbe: Promise<boolean> | null = null;
 
 function purgeLegacyCoverCacheOnce(): void {
-  if (cleanedLegacyCoverCache || typeof caches === 'undefined') return;
+  if (cleanedLegacyCoverCache) return;
   cleanedLegacyCoverCache = true;
-  void caches.delete(LEGACY_COVER_CACHE_NAME).catch(() => {});
-  void caches.delete('ahmed-gifts-server-covers-v1').catch(() => {});
+  if (typeof caches !== 'undefined') {
+    void caches.delete(LEGACY_COVER_CACHE_NAME).catch(() => {});
+    void caches.delete('ahmed-gifts-server-covers-v1').catch(() => {});
+  }
+  try {
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem(CLEANUP_MARKER_KEY)) {
+      localStorage.setItem(CLEANUP_MARKER_KEY, '1');
+      localStorage.removeItem('ahmed_cached_videos_lru_v1');
+      localStorage.removeItem('ahmed_gift_box_ids_v1');
+      if (typeof caches !== 'undefined') {
+        for (const name of [
+          'ahmed-gifts-videos-v1',
+          'ahmed-gifts-covers-v2',
+          'ahmed-gifts-static-covers-v1',
+          'ahmed-gifts-server-covers-v2',
+          'ahmed-gifts-cover-shards-v1',
+          'library-data-cache',
+          'local-videos-cache',
+        ]) {
+          void caches.delete(name).catch(() => {});
+        }
+      }
+    }
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 function isKnownBackendHost(): boolean {
@@ -257,13 +283,21 @@ function openDb(): Promise<IDBDatabase | null> {
 }
 
 export async function readCachedLibrarySnapshot(): Promise<LibraryData | null> {
+  purgeLegacyCoverCacheOnce();
   const db = await openDb();
   if (!db) return null;
 
   return new Promise((resolve) => {
     try {
-      const tx = db.transaction(STORE_NAME, 'readonly');
+      const tx = db.transaction(STORE_NAME, 'readwrite');
       const store = tx.objectStore(STORE_NAME);
+      for (const legacyKey of LEGACY_LIBRARY_KEYS) {
+        try {
+          store.delete(legacyKey);
+        } catch {
+          // Ignore legacy key delete errors
+        }
+      }
       const req = store.get(LIBRARY_KEY);
       req.onsuccess = () => {
         const record = req.result as CachedLibrarySnapshot | undefined;

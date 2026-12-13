@@ -34,5 +34,5 @@
     "worker.ts",
     "scripts/**/*.ts"
   ],
-  "exclude": ["dist", "remix-giftsync-pro"]
+  "exclude": ["dist"]
 }

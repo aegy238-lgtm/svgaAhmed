@@ -75,8 +75,14 @@ function embeddedEntryToGift(
 function buildBakedFallbackLibrary(): LibraryData {
   const cdnBaseUrl = getStaticCdnBaseUrl();
   const now = new Date().toISOString();
-  const gifts: Gift[] = RESOLVED_EMBEDDED_GIFTS
-    .map((entry) => embeddedEntryToGift(entry, cdnBaseUrl, now))
+  const gifts = RESOLVED_EMBEDDED_GIFTS
+    .map((entry) => {
+      const g = embeddedEntryToGift(entry, cdnBaseUrl, now);
+      if (g.categoryId === 'vip-badges') {
+        g.featured = false;
+      }
+      return g;
+    })
     .reverse();
 
   const folders = (Array.isArray(bakedFolders) ? bakedFolders : []) as ResourceFolderLink[];
@@ -107,36 +113,41 @@ export function getEmbeddedLibrarySync(): LibraryData {
 export async function getCachedOrEmbeddedLibrary(): Promise<LibraryData> {
   const embedded = buildBakedFallbackLibrary();
   const cached = await readCachedLibrarySnapshot();
-  if (!cached || !Array.isArray(cached.gifts) || cached.gifts.length === 0) {
-    return embedded;
-  }
 
-  // Merge any newer embedded entries into cached snapshot so nothing is ever lost
   const byId = new Map<string, Gift>();
-  for (const g of cached.gifts) {
+  for (const g of embedded.gifts) {
+    if (g.categoryId === 'vip-badges') g.featured = false;
     byId.set(g.id, g);
   }
-  for (const g of embedded.gifts) {
-    if (!byId.has(g.id)) {
-      byId.set(g.id, g);
+  if (cached && Array.isArray(cached.gifts)) {
+    for (const g of cached.gifts) {
+      if (g.categoryId === 'vip-badges') g.featured = false;
+      if (!byId.has(g.id)) {
+        byId.set(g.id, g);
+      }
     }
   }
+
   const mergedGifts = Array.from(byId.values());
   const categories =
-    cached.categories && cached.categories.length > 0 ? cached.categories : embedded.categories;
+    cached?.categories && cached.categories.length > 0 ? cached.categories : embedded.categories;
   const folders =
-    Array.isArray(cached.folders) && cached.folders.length > 0 ? cached.folders : embedded.folders;
+    Array.isArray(cached?.folders) && cached.folders.length > 0 ? cached.folders : embedded.folders;
 
   return {
-    ...cached,
     isDevMode: false,
+    nextSequence: mergedGifts.length + 1,
+    cdnBaseUrl: embedded.cdnBaseUrl,
     categories,
     gifts: mergedGifts,
+    manifest: [],
     folders,
     stats: {
-      ...cached.stats,
       totalGifts: mergedGifts.length,
       mergedGifts: mergedGifts.filter((g) => g.merged).length,
+      totalSizeBytes: mergedGifts.reduce((acc, g) => acc + g.size, 0),
+      totalOriginalSizeBytes: mergedGifts.reduce((acc, g) => acc + (g.originalSize || g.size), 0),
+      optimizedGifts: mergedGifts.filter((g) => g.optimized).length,
       categoriesCount: categories.length,
     },
   };
