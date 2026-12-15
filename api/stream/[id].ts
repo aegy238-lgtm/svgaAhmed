@@ -7,6 +7,14 @@ import type {MergedGiftEntry} from '../../src/types/gift';
 
 const GIFT_ID_REGEX = /^GIFT_\d{6,}$/;
 
+function inferContentTypeFromUrl(urlOrPath: string, explicitFormat?: string): string {
+  const clean = (urlOrPath || '').split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svga') || explicitFormat === 'svga') return 'application/octet-stream';
+  if (clean.endsWith('.webp') || explicitFormat === 'webp') return 'image/webp';
+  if (clean.endsWith('.png') || explicitFormat === 'png') return 'image/png';
+  return 'video/mp4';
+}
+
 function loadMediaConfig(): {cdnBaseUrl?: string} {
   try {
     const filePath = path.join(process.cwd(), 'src', 'data', 'mediaConfig.json');
@@ -119,7 +127,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     res.statusCode = upstream.status === 206 ? 206 : 200;
-    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Content-Type', inferContentTypeFromUrl(targetUrl, entry.format));
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Access-Control-Allow-Origin', '*');

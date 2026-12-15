@@ -1,4 +1,5 @@
-import type {Gift} from '../types/gift';
+import type {Gift, GiftFormat} from '../types/gift';
+import {getMimeTypeForFormat, inferGiftFormat} from './media';
 import {cacheDownloadedVideoResponse, getCachedVideoBlob} from './phoneCache';
 
 let proxyCheckPromise: Promise<boolean> | null = null;
@@ -102,6 +103,7 @@ async function fetchAndSaveSameOriginBlob(
   url: string,
   giftId: string,
   fileName: string,
+  format: GiftFormat,
   signal?: AbortSignal,
 ): Promise<boolean> {
   try {
@@ -110,11 +112,15 @@ async function fetchAndSaveSameOriginBlob(
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('text/html') || ct.includes('application/json')) return false;
     const blob = await res.blob();
-    if (blob.size < 1024) return false;
-    const mp4Blob =
-      blob.type && blob.type.includes('video/') ? blob : new Blob([blob], {type: 'video/mp4'});
-    void cacheDownloadedVideoResponse(url, giftId, mp4Blob);
-    const objectUrl = URL.createObjectURL(mp4Blob);
+    if (blob.size < 128) return false;
+    const typedBlob =
+      blob.type && !blob.type.includes('text/html')
+        ? blob
+        : new Blob([blob], {type: getMimeTypeForFormat(format)});
+    if (format === 'mp4') {
+      void cacheDownloadedVideoResponse(url, giftId, typedBlob);
+    }
+    const objectUrl = URL.createObjectURL(typedBlob);
     triggerSynchronousAnchorDownload(objectUrl, fileName);
     window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
     return true;
@@ -127,7 +133,7 @@ async function fetchAndSaveSameOriginBlob(
 }
 
 /**
- * Triggers immediate MP4 download on both mobile and desktop browsers.
+ * Triggers immediate download on both mobile and desktop browsers.
  * - Serves straight from phone CacheStorage if already cached (works offline!).
  * - Uses same-origin backend proxy or cached blob when online.
  * - Falls back cleanly to direct external URL in a new tab when needed.
@@ -136,7 +142,8 @@ export async function downloadGiftMp4(
   gift: Gift,
   options?: {signal?: AbortSignal; isSecondaryBatchItem?: boolean},
 ): Promise<void> {
-  const fileName = `${gift.id}.mp4`;
+  const format = inferGiftFormat(gift.externalVideoUrl || gift.videoUrl, gift.format);
+  const fileName = `${gift.id}.${format}`;
   const backendUrl = getGiftBackendDownloadUrl(gift.id);
   const candidateUrls = [gift.videoUrl, gift.fallbackVideoUrl, backendUrl].filter(
     (u): u is string => Boolean(u && u.trim()),
@@ -173,6 +180,7 @@ export async function downloadGiftMp4(
       localRelativeUrl,
       gift.id,
       fileName,
+      format,
       options?.signal,
     );
     if (ok) return;

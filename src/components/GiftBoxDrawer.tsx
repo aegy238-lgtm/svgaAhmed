@@ -18,7 +18,7 @@ import {
   isDownloadProxyKnownAvailable,
   probeBackendDownloadSupport,
 } from '../utils/download';
-import {copyToClipboard} from '../utils/media';
+import {copyToClipboard, inferGiftFormat} from '../utils/media';
 import {VideoFrameCover} from './VideoFrameCover';
 
 const WHATSAPP_PHONE = '201027633072';
@@ -216,7 +216,9 @@ export function GiftBoxDrawer({
               </p>
             </div>
           ) : (
-            selectedGifts.map((gift) => (
+            selectedGifts.map((gift) => {
+              const ext = inferGiftFormat(gift.videoUrl, gift.format);
+              return (
               <div
                 key={gift.id}
                 className="flex items-center gap-3 p-2.5 rounded-xl bg-[#0F1626] border border-white/[0.07] hover:border-[#2DD4BF]/35 transition-colors"
@@ -240,13 +242,13 @@ export function GiftBoxDrawer({
                 {proxyReady ? (
                   <a
                     href={getGiftBackendDownloadUrl(gift.id)}
-                    download={`${gift.id}.mp4`}
+                    download={`${gift.id}.${ext}`}
                     onClick={() =>
-                      onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`)
+                      onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.${ext}` : `Downloading ${gift.id}.${ext}`)
                     }
                     className="w-8 h-8 rounded-lg text-[#2DD4BF] hover:bg-[#2DD4BF]/15 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
                     aria-label={isAr ? `تنزيل ${gift.id}` : `Download ${gift.id}`}
-                    title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                    title={isAr ? `تنزيل ${gift.id}.${ext}` : `Download ${gift.id}.${ext}`}
                   >
                     <Download className="w-4 h-4" />
                   </a>
@@ -256,7 +258,7 @@ export function GiftBoxDrawer({
                     onClick={() => downloadGiftMp4(gift)}
                     className="w-8 h-8 rounded-lg text-[#2DD4BF] hover:bg-[#2DD4BF]/15 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
                     aria-label={isAr ? `تنزيل ${gift.id}` : `Download ${gift.id}`}
-                    title={isAr ? `تنزيل ${gift.id}.mp4` : `Download ${gift.id}.mp4`}
+                    title={isAr ? `تنزيل ${gift.id}.${ext}` : `Download ${gift.id}.${ext}`}
                   >
                     <Download className="w-4 h-4" />
                   </button>
@@ -271,7 +273,8 @@ export function GiftBoxDrawer({
                   <X className="w-4 h-4" />
                 </button>
               </div>
-            ))
+              );
+            })
           )}
         </div>
 

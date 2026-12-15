@@ -1,6 +1,17 @@
 import fs from 'fs';
 import path from 'path';
-import type {MergedGiftEntry} from '../src/types/gift.ts';
+import type {GiftFormat, MergedGiftEntry} from '../src/types/gift.ts';
+
+function inferGiftFormatServer(fileOrUrl?: string | null, explicitFormat?: string | null): GiftFormat {
+  const clean = (fileOrUrl || '').split(/[?#]/)[0].trim().toLowerCase();
+  if (clean.endsWith('.svga')) return 'svga';
+  if (clean.endsWith('.webp')) return 'webp';
+  if (clean.endsWith('.png')) return 'png';
+  if (clean.endsWith('.mp4')) return 'mp4';
+  const exp = (explicitFormat || '').trim().toLowerCase();
+  if (exp === 'svga' || exp === 'webp' || exp === 'png' || exp === 'mp4') return exp;
+  return 'mp4';
+}
 
 export const GIFTS_PER_PART_LIMIT = 300;
 const GIFT_ID_REGEX = /^GIFT_\d{6,}$/;
@@ -90,7 +101,7 @@ function parseTupleLines(content: string): MergedGiftEntry[] {
       entries.push({
         id,
         name: typeof name === 'string' && name ? name : id,
-        format: 'mp4',
+        format: inferGiftFormatServer(file),
         file,
         thumbnail: null,
         categoryId: typeof categoryId === 'string' && categoryId ? categoryId : 'animated-gifts',
@@ -220,9 +231,11 @@ export function writeShardedGiftManifestFiles(params: {
     if (!isExternal && filterLocalEntry && !filterLocalEntry(entry)) {
       continue;
     }
+    const format = inferGiftFormatServer(entry.file, entry.format);
     const directFile = isExternal ? entry.file : `/gifts/${entry.id}.mp4`;
     cleanEntries.push({
       ...entry,
+      format,
       file: directFile,
       thumbnail: null,
       sourceType: isExternal ? 'external' : 'local',
@@ -351,10 +364,18 @@ export function writeShardedGiftManifestFiles(params: {
     '',
     'export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = RAW.map(',
     '  ([id, name, categoryId, file, size, duration, width, height, mergedAt, flags, coverTime]) => {',
+    "    const cleanFile = file.split(/[?#]/)[0].toLowerCase();",
+    "    const format: EmbeddedGiftEntry['format'] = cleanFile.endsWith('.svga')",
+    "      ? 'svga'",
+    "      : cleanFile.endsWith('.webp')",
+    "        ? 'webp'",
+    "        : cleanFile.endsWith('.png')",
+    "          ? 'png'",
+    "          : 'mp4';",
     '    return {',
     '      id,',
     '      name,',
-    "      format: 'mp4',",
+    '      format,',
     '      file,',
     '      thumbnail: null,',
     '      embeddedVideoUrl: file,',

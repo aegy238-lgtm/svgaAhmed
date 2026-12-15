@@ -2,6 +2,7 @@ import {Film, Play, Plus} from 'lucide-react';
 import {useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
+import {inferGiftFormat} from '../utils/media';
 import {getPreferredPlayUrl} from '../utils/phoneCache';
 import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
@@ -38,13 +39,16 @@ export function HeroSection({
   const centerGift = showcasePool[0] ?? null;
   const sideLeftGift = showcasePool[1] ?? null;
   const sideRightGift = showcasePool[2] ?? null;
+  const isCenterMp4 = centerGift
+    ? inferGiftFormat(centerGift.videoUrl, centerGift.format) === 'mp4'
+    : true;
 
   const {
     activeSrc: centerVideoSrc,
     failed: videoError,
     handleVideoError,
     markPlaybackStarted,
-  } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift)});
+  } = useResilientVideo({gift: centerGift, enabled: Boolean(centerGift) && isCenterMp4});
 
   return (
     <section className="relative hero-ambient-glow border-b border-white/[0.06] overflow-hidden">
@@ -220,7 +224,20 @@ export function HeroSection({
               >
                 {centerGift ? (
                   <>
-                    {!videoError && centerVideoSrc ? (
+                    {!isCenterMp4 ? (
+                      <VideoFrameCover
+                        gift={centerGift}
+                        playing
+                        lazy={false}
+                        className="w-full h-full object-cover"
+                        fallback={
+                          <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#0A1824] via-[#060C16] to-[#04070D]">
+                            <Film className="w-10 h-10 text-[#2DD4BF]/40 mb-2" />
+                            <span className="font-code text-xs text-slate-400">{centerGift.id}</span>
+                          </div>
+                        }
+                      />
+                    ) : !videoError && centerVideoSrc ? (
                       <video
                         key={`${centerGift.id}-${centerVideoSrc}`}
                         src={centerVideoSrc}

@@ -1,6 +1,7 @@
 import {Check, Film, Play} from 'lucide-react';
 import {useState} from 'react';
 import type {AppLanguage, Gift} from '../types/gift';
+import {inferGiftFormat} from '../utils/media';
 import {getPreferredPlayUrl} from '../utils/phoneCache';
 import {warmVideoUrl} from '../utils/videoSpeedManager';
 import {VideoFrameCover} from './VideoFrameCover';
@@ -29,11 +30,21 @@ export function PortraitGiftCard({
   const isAr = lang === 'ar';
   const [hovered, setHovered] = useState(false);
 
+  const giftFormat = inferGiftFormat(gift.videoUrl, gift.format);
+  const formatUpper = giftFormat.toUpperCase();
+  const isStaticImage = giftFormat === 'png';
+
   const durationText =
-    gift.duration > 0 ? `${gift.duration.toFixed(1)}s` : '—';
+    gift.duration > 0
+      ? `${gift.duration.toFixed(1)}s`
+      : gift.width && gift.height
+        ? `${gift.width}×${gift.height}`
+        : '—';
 
   const handleWarmVideo = () => {
-    warmVideoUrl(getPreferredPlayUrl(gift));
+    if (giftFormat === 'mp4') {
+      warmVideoUrl(getPreferredPlayUrl(gift));
+    }
   };
 
   return (
@@ -98,21 +109,25 @@ export function PortraitGiftCard({
                 : 'border-white/10 text-slate-300/80'
             }`}
           >
-            {hovered && <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />}
-            <span>{hovered ? 'PLAY' : 'MP4'}</span>
+            {hovered && !isStaticImage && (
+              <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF] animate-pulse" />
+            )}
+            <span>{hovered && !isStaticImage ? 'PLAY' : formatUpper}</span>
           </span>
         </div>
 
         {/* Subtle idle corner play badge (fades out on hover) */}
-        <div
-          className={`pointer-events-none absolute bottom-2 sm:bottom-2.5 end-2 sm:end-2.5 z-10 transition-opacity duration-200 ${
-            hovered ? 'opacity-0' : 'opacity-90'
-          }`}
-        >
-          <span className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-black/65 border border-white/20 text-white/90 flex items-center justify-center backdrop-blur-md shadow-md">
-            <Play className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current mr-0.5" />
-          </span>
-        </div>
+        {!isStaticImage && (
+          <div
+            className={`pointer-events-none absolute bottom-2 sm:bottom-2.5 end-2 sm:end-2.5 z-10 transition-opacity duration-200 ${
+              hovered ? 'opacity-0' : 'opacity-90'
+            }`}
+          >
+            <span className="w-5 h-5 sm:w-7 sm:h-7 rounded-full bg-black/65 border border-white/20 text-white/90 flex items-center justify-center backdrop-blur-md shadow-md">
+              <Play className="w-2.5 h-2.5 sm:w-3 sm:h-3 fill-current mr-0.5" />
+            </span>
+          </div>
+        )}
 
         {/* Center Play Circle Affordance on hover */}
         <div
@@ -140,7 +155,7 @@ export function PortraitGiftCard({
               {gift.id}
             </span>
             <span className="hidden sm:inline font-code text-[10px] uppercase text-slate-500 shrink-0">
-              {gift.format}
+              {giftFormat}
             </span>
           </div>
 
@@ -158,8 +173,14 @@ export function PortraitGiftCard({
 
         <div className="flex items-center justify-between text-[8px] sm:text-[11px] text-slate-400 pt-0.5 sm:pt-1 gap-1">
           <span className="truncate">
-            <span className="hidden sm:inline">{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
-            <span className="sm:hidden">{isAr ? 'المدة' : 'Dur.'}</span>
+            {gift.duration > 0 ? (
+              <>
+                <span className="hidden sm:inline">{isAr ? 'المدة الكاملة' : 'Full duration'}</span>
+                <span className="sm:hidden">{isAr ? 'المدة' : 'Dur.'}</span>
+              </>
+            ) : (
+              <span>{isAr ? 'الأبعاد' : 'Size'}</span>
+            )}
           </span>
           <span className="font-code text-slate-200 tabular-nums shrink-0" dir="ltr">
             {durationText}

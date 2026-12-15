@@ -2,13 +2,15 @@ import {Film} from 'lucide-react';
 import {type ReactNode, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {Gift} from '../types/gift';
-import {computeGiftCoverTime} from '../utils/media';
+import {computeGiftCoverTime, inferGiftFormat} from '../utils/media';
+import {getSameOriginStreamUrl, isStreamProxyLikelyAvailable} from '../utils/phoneCache';
 import {
   acquireCoverSlot,
   hasLoadedCover,
   releaseCoverSlot,
   rememberLoadedCover,
 } from '../utils/videoSpeedManager';
+import {SvgaPreview} from './SvgaPreview';
 
 interface VideoFrameCoverProps {
   gift: Gift | null;
@@ -57,6 +59,13 @@ export function VideoFrameCover({
     () => !lazy || (gift ? hasLoadedCover(gift.id) : false),
   );
   const [frameReady, setFrameReady] = useState(false);
+  const [nonVideoFailed, setNonVideoFailed] = useState(false);
+  const [imgAttempt, setImgAttempt] = useState(0);
+
+  const giftFormat = gift ? inferGiftFormat(gift.videoUrl, gift.format) : 'mp4';
+  const isImageGift = giftFormat === 'png' || giftFormat === 'webp';
+  const isSvgaGift = giftFormat === 'svga';
+  const isMp4Gift = !isImageGift && !isSvgaGift;
 
   playingRef.current = playing;
 
@@ -76,6 +85,8 @@ export function VideoFrameCover({
     coverTimeRef.current = initialCoverTime;
     frameReadyRef.current = false;
     setFrameReady(false);
+    setNonVideoFailed(false);
+    setImgAttempt(0);
   }, [gift?.id, initialCoverTime, clearSafetyTimer]);
 
   // Viewport intersection observer for lazy grid/drawer cards
@@ -108,7 +119,7 @@ export function VideoFrameCover({
       setSlotGranted(false);
       return;
     }
-    if (playing || hasLoadedCover(gift.id)) {
+    if (isImageGift || playing || hasLoadedCover(gift.id)) {
       setSlotGranted(true);
       return;
     }
@@ -120,19 +131,34 @@ export function VideoFrameCover({
     return acquireCoverSlot(gift.id, priority, () => {
       setSlotGranted(true);
     });
-  }, [gift?.id, hasEntered, playing, lazy]);
+  }, [gift?.id, hasEntered, playing, lazy, isImageGift]);
 
   const shouldEnableVideo = Boolean(gift) && (playing || (hasEntered && slotGranted));
 
-  const {activeSrc, failed, handleVideoError, markPlaybackStarted} = useResilientVideo({
+  const {activeSrc, failed: mp4Failed, handleVideoError, markPlaybackStarted} = useResilientVideo({
     gift,
-    enabled: shouldEnableVideo,
+    enabled: isMp4Gift && shouldEnableVideo,
   });
 
+  const failed = isMp4Gift ? mp4Failed : nonVideoFailed;
+
   const videoSrc = useMemo(
-    () => (activeSrc ? appendMediaFragment(activeSrc, initialCoverTime) : undefined),
-    [activeSrc, initialCoverTime],
+    () => (isMp4Gift && activeSrc ? appendMediaFragment(activeSrc, initialCoverTime) : undefined),
+    [isMp4Gift, activeSrc, initialCoverTime],
   );
+
+  const imageCandidates = useMemo(() => {
+    if (!gift || !isImageGift) return [];
+    const list = [
+      gift.videoUrl,
+      isStreamProxyLikelyAvailable() ? getSameOriginStreamUrl(gift.id) : undefined,
+      gift.fallbackVideoUrl,
+    ].filter((u): u is string => Boolean(u && u.trim()));
+    return Array.from(new Set(list));
+  }, [gift?.id, gift?.videoUrl, gift?.fallbackVideoUrl, isImageGift]);
+
+  const activeImageSrc =
+    imgAttempt < imageCandidates.length ? imageCandidates[imgAttempt] : undefined;
 
   const revealFrame = useCallback(() => {
     clearSafetyTimer();
@@ -158,6 +184,7 @@ export function VideoFrameCover({
 
   // Handle hover play / pause-return-to-cover-frame cleanly without reloading src
   useEffect(() => {
+    if (!isMp4Gift) return;
     const video = videoRef.current;
     if (!video || !videoSrc || failed || !shouldEnableVideo) return;
 
@@ -186,11 +213,14 @@ export function VideoFrameCover({
         }
       }
     }
-  }, [playing, videoSrc, failed, shouldEnableVideo]);
+  }, [isMp4Gift, playing, videoSrc, failed, shouldEnableVideo]);
 
   return (
     <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-[#070D18]">
-      {!gift || failed || (shouldEnableVideo && !videoSrc) ? (
+      {!gift ||
+      failed ||
+      (isMp4Gift && shouldEnableVideo && !videoSrc) ||
+      (isImageGift && hasEntered && !activeImageSrc) ? (
         fallback ?? (
           <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#132238] via-[#0B1525] to-[#070D18]">
             <Film className="w-5 h-5 text-slate-500" />
@@ -210,7 +240,50 @@ export function VideoFrameCover({
             </div>
           )}
 
-          {shouldEnableVideo && videoSrc && (
+          {isImageGift && hasEntered && activeImageSrc && (
+            <img
+              key={`${gift.id}-${activeImageSrc}`}
+              src={activeImageSrc}
+              alt={gift.name}
+              loading={lazy ? 'lazy' : 'eager'}
+              draggable={false}
+              onContextMenu={(e) => e.preventDefault()}
+              onDragStart={(e) => e.preventDefault()}
+              onLoad={revealAfterPaint}
+              onError={() => {
+                if (imgAttempt + 1 < imageCandidates.length) {
+                  setImgAttempt((idx) => idx + 1);
+                } else {
+                  setNonVideoFailed(true);
+                }
+              }}
+              className={`${className} pointer-events-none select-none transition-opacity duration-300 ${
+                frameReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          )}
+
+          {isSvgaGift && shouldEnableVideo && (
+            <div
+              className={`w-full h-full transition-opacity duration-300 ${
+                frameReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              <SvgaPreview
+                gift={gift}
+                playing={playing}
+                enabled={shouldEnableVideo}
+                contentMode="AspectFill"
+                onReady={revealAfterPaint}
+                onError={() => {
+                  releaseCoverSlot(gift.id);
+                  setNonVideoFailed(true);
+                }}
+              />
+            </div>
+          )}
+
+          {isMp4Gift && shouldEnableVideo && videoSrc && (
             <video
               ref={videoRef}
               key={gift.id}

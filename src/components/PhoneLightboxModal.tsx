@@ -14,7 +14,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import {useEffect, useRef, useState} from 'react';
+import {useEffect, useMemo, useRef, useState} from 'react';
 import {getEmbeddedCoverSync, loadEmbeddedCover} from '../data/embeddedCovers';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
@@ -24,9 +24,14 @@ import {
   isDownloadProxyKnownAvailable,
   probeBackendDownloadSupport,
 } from '../utils/download';
-import {copyToClipboard, formatBytes} from '../utils/media';
-import {getPreferredPlayUrl} from '../utils/phoneCache';
+import {copyToClipboard, formatBytes, inferGiftFormat} from '../utils/media';
+import {
+  getPreferredPlayUrl,
+  getSameOriginStreamUrl,
+  isStreamProxyLikelyAvailable,
+} from '../utils/phoneCache';
 import {pauseOtherWarmVideos, setUrgentPlaybackLock, warmVideoUrl} from '../utils/videoSpeedManager';
+import {SvgaPreview} from './SvgaPreview';
 
 interface PhoneLightboxModalProps {
   gifts: Gift[];
@@ -67,6 +72,9 @@ export function PhoneLightboxModal({
   const [showSlowSpinner, setShowSlowSpinner] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
   const [proxyReady, setProxyReady] = useState<boolean>(() => isDownloadProxyKnownAvailable());
+  const [nonVideoFailed, setNonVideoFailed] = useState(false);
+  const [imgAttempt, setImgAttempt] = useState(0);
+  const [svgaRestartKey, setSvgaRestartKey] = useState(0);
   const shouldAutoPlayRef = useRef(true);
 
   const gift =
@@ -74,11 +82,19 @@ export function PhoneLightboxModal({
       ? gifts[currentIndex]
       : null;
 
+  const giftFormat = gift ? inferGiftFormat(gift.videoUrl, gift.format) : 'mp4';
+  const isImageGift = giftFormat === 'png' || giftFormat === 'webp';
+  const isSvgaGift = giftFormat === 'svga';
+  const isMp4Gift = !isImageGift && !isSvgaGift;
+
   const [posterSrc, setPosterSrc] = useState<string | undefined>(() =>
     gift ? getEmbeddedCoverSync(gift.id) || undefined : undefined,
   );
 
   useEffect(() => {
+    setNonVideoFailed(false);
+    setImgAttempt(0);
+    setSvgaRestartKey(0);
     if (!gift) {
       setPosterSrc(undefined);
       return;
@@ -104,12 +120,33 @@ export function PhoneLightboxModal({
   }, [gift?.id]);
 
   const {
-    activeSrc,
-    isRecovering,
-    failed: videoUnavailable,
+    activeSrc: mp4ActiveSrc,
+    isRecovering: mp4Recovering,
+    failed: mp4Unavailable,
     handleVideoError,
     markPlaybackStarted,
-  } = useResilientVideo({gift, enabled: Boolean(gift)});
+  } = useResilientVideo({gift, enabled: Boolean(gift) && isMp4Gift});
+
+  const imageCandidates = useMemo(() => {
+    if (!gift || !isImageGift) return [];
+    const list = [
+      gift.videoUrl,
+      isStreamProxyLikelyAvailable() ? getSameOriginStreamUrl(gift.id) : undefined,
+      gift.fallbackVideoUrl,
+    ].filter((u): u is string => Boolean(u && u.trim()));
+    return Array.from(new Set(list));
+  }, [gift?.id, gift?.videoUrl, gift?.fallbackVideoUrl, isImageGift]);
+
+  const activeImageSrc =
+    imgAttempt < imageCandidates.length ? imageCandidates[imgAttempt] : undefined;
+
+  const activeSrc = isMp4Gift ? mp4ActiveSrc : isImageGift ? activeImageSrc : gift?.videoUrl;
+  const isRecovering = isMp4Gift ? mp4Recovering : false;
+  const videoUnavailable = isMp4Gift
+    ? mp4Unavailable
+    : isImageGift
+      ? nonVideoFailed || !activeImageSrc
+      : nonVideoFailed || !gift;
 
   const hasPrev = currentIndex !== null && currentIndex > 0;
   const hasNext = currentIndex !== null && currentIndex < gifts.length - 1;
@@ -150,13 +187,16 @@ export function PhoneLightboxModal({
       return;
     }
     shouldAutoPlayRef.current = true;
-    const alreadyBuffered = Boolean(
-      videoRef.current && videoRef.current.readyState >= 2,
-    );
+    setIsPlaying(true);
+    const alreadyBuffered = isMp4Gift
+      ? Boolean(videoRef.current && videoRef.current.readyState >= 2)
+      : false;
     setIsVideoReady(alreadyBuffered);
     setShowSlowSpinner(false);
     setUrgentPlaybackLock(!alreadyBuffered);
-    pauseOtherWarmVideos(activeSrc);
+    if (isMp4Gift) {
+      pauseOtherWarmVideos(activeSrc);
+    }
 
     if (alreadyBuffered) {
       return () => {
@@ -172,23 +212,25 @@ export function PhoneLightboxModal({
       window.clearTimeout(slowTimer);
       setUrgentPlaybackLock(false);
     };
-  }, [gift?.id, activeSrc]);
+  }, [gift?.id, activeSrc, isMp4Gift]);
 
   // Gently pre-warm ONLY immediate neighbor gifts after current gift starts playing
   useEffect(() => {
     if (!gift || currentIndex === null || !isVideoReady) return;
     const next1 = gifts[currentIndex + 1];
     const prev1 = gifts[currentIndex - 1];
-    const t1 = next1
-      ? window.setTimeout(() => {
-          warmVideoUrl(getPreferredPlayUrl(next1));
-        }, 180)
-      : null;
-    const t2 = prev1
-      ? window.setTimeout(() => {
-          warmVideoUrl(getPreferredPlayUrl(prev1));
-        }, 420)
-      : null;
+    const t1 =
+      next1 && inferGiftFormat(next1.videoUrl, next1.format) === 'mp4'
+        ? window.setTimeout(() => {
+            warmVideoUrl(getPreferredPlayUrl(next1));
+          }, 180)
+        : null;
+    const t2 =
+      prev1 && inferGiftFormat(prev1.videoUrl, prev1.format) === 'mp4'
+        ? window.setTimeout(() => {
+            warmVideoUrl(getPreferredPlayUrl(prev1));
+          }, 420)
+        : null;
 
     return () => {
       if (t1 !== null) window.clearTimeout(t1);
@@ -197,6 +239,7 @@ export function PhoneLightboxModal({
   }, [gift?.id, currentIndex, gifts, isVideoReady]);
 
   const tryAutoPlay = () => {
+    if (!isMp4Gift) return;
     const video = videoRef.current;
     if (!video || !shouldAutoPlayRef.current) return;
     const p = video.play();
@@ -217,9 +260,9 @@ export function PhoneLightboxModal({
   };
 
   useEffect(() => {
-    if (!gift || !activeSrc || videoUnavailable || !videoRef.current) return;
+    if (!gift || !isMp4Gift || !activeSrc || videoUnavailable || !videoRef.current) return;
     tryAutoPlay();
-  }, [gift?.id, activeSrc, videoUnavailable]);
+  }, [gift?.id, isMp4Gift, activeSrc, videoUnavailable]);
 
   if (!gift || currentIndex === null) return null;
 
@@ -228,6 +271,11 @@ export function PhoneLightboxModal({
   const categoryName = categoryMap.get(gift.categoryId) || (isAr ? 'هدايا' : 'Gifts');
 
   const togglePlay = () => {
+    if (isSvgaGift) {
+      setIsPlaying((prev) => !prev);
+      return;
+    }
+    if (!isMp4Gift) return;
     const video = videoRef.current;
     if (!video) return;
     if (video.paused) {
@@ -241,6 +289,12 @@ export function PhoneLightboxModal({
   };
 
   const handleRestart = () => {
+    if (isSvgaGift) {
+      setSvgaRestartKey((k) => k + 1);
+      setIsPlaying(true);
+      return;
+    }
+    if (!isMp4Gift) return;
     const video = videoRef.current;
     if (!video) return;
     video.currentTime = 0;
@@ -362,55 +416,105 @@ export function PhoneLightboxModal({
                       <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
                     </div>
                   )}
-                  <video
-                    ref={videoRef}
-                    key={gift.id}
-                    src={activeSrc}
-                    poster={posterSrc}
-                    autoPlay
-                    loop
-                    muted={isMuted}
-                    playsInline
-                    preload="auto"
-                    controlsList="nodownload noplaybackrate"
-                    disablePictureInPicture
-                    onContextMenu={(e) => e.preventDefault()}
-                    onDragStart={(e) => e.preventDefault()}
-                    onLoadedData={() => {
-                      markPlaybackStarted();
-                      setIsVideoReady(true);
-                      setShowSlowSpinner(false);
-                      setUrgentPlaybackLock(false);
-                      if (videoRef.current?.paused && shouldAutoPlayRef.current) {
-                        tryAutoPlay();
-                      }
-                    }}
-                    onCanPlay={() => {
-                      markPlaybackStarted();
-                      setIsVideoReady(true);
-                      setShowSlowSpinner(false);
-                      setUrgentPlaybackLock(false);
-                      if (videoRef.current?.paused && shouldAutoPlayRef.current) {
-                        tryAutoPlay();
-                      }
-                    }}
-                    onPlaying={() => {
-                      markPlaybackStarted();
-                      setIsVideoReady(true);
-                      setShowSlowSpinner(false);
-                      setIsPlaying(true);
-                      setUrgentPlaybackLock(false);
-                    }}
-                    onPlay={() => setIsPlaying(true)}
-                    onPause={() => setIsPlaying(false)}
-                    onError={() => {
-                      setUrgentPlaybackLock(false);
-                      handleVideoError();
-                    }}
-                    className={`relative z-[2] w-full h-full object-contain bg-transparent pointer-events-none select-none transition-opacity duration-75 ${
-                      isVideoReady ? 'opacity-100' : 'opacity-0'
-                    }`}
-                  />
+                  {isImageGift && activeImageSrc ? (
+                    <img
+                      key={`${gift.id}-${activeImageSrc}`}
+                      src={activeImageSrc}
+                      alt={gift.name}
+                      draggable={false}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.preventDefault()}
+                      onLoad={() => {
+                        setIsVideoReady(true);
+                        setShowSlowSpinner(false);
+                        setUrgentPlaybackLock(false);
+                      }}
+                      onError={() => {
+                        if (imgAttempt + 1 < imageCandidates.length) {
+                          setImgAttempt((idx) => idx + 1);
+                        } else {
+                          setUrgentPlaybackLock(false);
+                          setNonVideoFailed(true);
+                        }
+                      }}
+                      className={`relative z-[2] w-full h-full object-contain bg-transparent pointer-events-none select-none transition-opacity duration-150 ${
+                        isVideoReady ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  ) : isSvgaGift ? (
+                    <div
+                      className={`relative z-[2] w-full h-full transition-opacity duration-150 ${
+                        isVideoReady ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    >
+                      <SvgaPreview
+                        key={`${gift.id}-${svgaRestartKey}`}
+                        gift={gift}
+                        playing={isPlaying}
+                        enabled
+                        contentMode="AspectFit"
+                        onReady={() => {
+                          setIsVideoReady(true);
+                          setShowSlowSpinner(false);
+                          setUrgentPlaybackLock(false);
+                        }}
+                        onError={() => {
+                          setUrgentPlaybackLock(false);
+                          setNonVideoFailed(true);
+                        }}
+                      />
+                    </div>
+                  ) : (
+                    <video
+                      ref={videoRef}
+                      key={gift.id}
+                      src={activeSrc}
+                      poster={posterSrc}
+                      autoPlay
+                      loop
+                      muted={isMuted}
+                      playsInline
+                      preload="auto"
+                      controlsList="nodownload noplaybackrate"
+                      disablePictureInPicture
+                      onContextMenu={(e) => e.preventDefault()}
+                      onDragStart={(e) => e.preventDefault()}
+                      onLoadedData={() => {
+                        markPlaybackStarted();
+                        setIsVideoReady(true);
+                        setShowSlowSpinner(false);
+                        setUrgentPlaybackLock(false);
+                        if (videoRef.current?.paused && shouldAutoPlayRef.current) {
+                          tryAutoPlay();
+                        }
+                      }}
+                      onCanPlay={() => {
+                        markPlaybackStarted();
+                        setIsVideoReady(true);
+                        setShowSlowSpinner(false);
+                        setUrgentPlaybackLock(false);
+                        if (videoRef.current?.paused && shouldAutoPlayRef.current) {
+                          tryAutoPlay();
+                        }
+                      }}
+                      onPlaying={() => {
+                        markPlaybackStarted();
+                        setIsVideoReady(true);
+                        setShowSlowSpinner(false);
+                        setIsPlaying(true);
+                        setUrgentPlaybackLock(false);
+                      }}
+                      onPlay={() => setIsPlaying(true)}
+                      onPause={() => setIsPlaying(false)}
+                      onError={() => {
+                        setUrgentPlaybackLock(false);
+                        handleVideoError();
+                      }}
+                      className={`relative z-[2] w-full h-full object-contain bg-transparent pointer-events-none select-none transition-opacity duration-75 ${
+                        isVideoReady ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  )}
                 </>
               )}
             </div>
@@ -470,14 +574,23 @@ export function PhoneLightboxModal({
             {proxyReady ? (
               <a
                 href={getGiftBackendDownloadUrl(gift.id)}
-                download={`${gift.id}.mp4`}
+                download={`${gift.id}.${giftFormat}`}
                 onClick={() => {
-                  onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`);
+                  onNotify(
+                    'success',
+                    isAr ? `بدأ تنزيل ${gift.id}.${giftFormat}` : `Downloading ${gift.id}.${giftFormat}`,
+                  );
                 }}
                 className="w-full h-11 sm:h-12 rounded-xl bg-white/[0.07] hover:bg-[#2DD4BF]/18 border border-white/[0.14] hover:border-[#2DD4BF]/50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Download className="w-4 h-4 text-[#2DD4BF]" />
-                <span>{isAr ? 'تنزيل الفيديو' : 'Download MP4'}</span>
+                <span>
+                  {isAr
+                    ? isMp4Gift
+                      ? 'تنزيل الفيديو'
+                      : 'تنزيل الملف'
+                    : `Download ${giftFormat.toUpperCase()}`}
+                </span>
               </a>
             ) : (
               <button
@@ -485,7 +598,10 @@ export function PhoneLightboxModal({
                 onClick={async () => {
                   try {
                     await downloadGiftMp4(gift);
-                    onNotify('success', isAr ? `بدأ تنزيل ${gift.id}.mp4` : `Downloading ${gift.id}.mp4`);
+                    onNotify(
+                      'success',
+                      isAr ? `بدأ تنزيل ${gift.id}.${giftFormat}` : `Downloading ${gift.id}.${giftFormat}`,
+                    );
                   } catch {
                     onNotify('error', isAr ? `تعذر تنزيل ${gift.id}` : `Failed to download ${gift.id}`);
                   }
@@ -493,7 +609,13 @@ export function PhoneLightboxModal({
                 className="w-full h-11 sm:h-12 rounded-xl bg-white/[0.07] hover:bg-[#2DD4BF]/18 border border-white/[0.14] hover:border-[#2DD4BF]/50 text-white text-sm font-bold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >
                 <Download className="w-4 h-4 text-[#2DD4BF]" />
-                <span>{isAr ? 'تنزيل الفيديو' : 'Download MP4'}</span>
+                <span>
+                  {isAr
+                    ? isMp4Gift
+                      ? 'تنزيل الفيديو'
+                      : 'تنزيل الملف'
+                    : `Download ${giftFormat.toUpperCase()}`}
+                </span>
               </button>
             )}
           </div>

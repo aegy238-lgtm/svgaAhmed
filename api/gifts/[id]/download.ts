@@ -7,6 +7,20 @@ import type {MergedGiftEntry} from '../../../src/types/gift';
 
 const GIFT_ID_REGEX = /^GIFT_\d{6,}$/;
 
+function inferFormatAndMime(urlOrPath: string, explicitFormat?: string): {ext: string; mime: string} {
+  const clean = (urlOrPath || '').split(/[?#]/)[0].toLowerCase();
+  if (clean.endsWith('.svga') || explicitFormat === 'svga') {
+    return {ext: 'svga', mime: 'application/octet-stream'};
+  }
+  if (clean.endsWith('.webp') || explicitFormat === 'webp') {
+    return {ext: 'webp', mime: 'image/webp'};
+  }
+  if (clean.endsWith('.png') || explicitFormat === 'png') {
+    return {ext: 'png', mime: 'image/png'};
+  }
+  return {ext: 'mp4', mime: 'video/mp4'};
+}
+
 function loadMediaConfig(): {cdnBaseUrl?: string} {
   try {
     const filePath = path.join(process.cwd(), 'src', 'data', 'mediaConfig.json');
@@ -126,9 +140,10 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return;
     }
 
+    const {ext, mime} = inferFormatAndMime(targetUrl, entry.format);
     res.statusCode = 200;
-    res.setHeader('Content-Type', 'video/mp4');
-    res.setHeader('Content-Disposition', `attachment; filename="${giftId}.mp4"`);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${giftId}.${ext}"`);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     const len = upstream.headers.get('content-length');

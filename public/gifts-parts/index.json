@@ -1,39 +1,47 @@
 {
   "maxPerFolder": 300,
-  "totalGifts": 1096,
-  "totalFolders": 4,
+  "totalGifts": 1208,
+  "totalFolders": 5,
   "folders": [
     {
       "partId": "part-01",
       "folderPath": "src/data/gift-parts/part-01",
       "publicJsonPath": "public/gifts-parts/part-01.json",
-      "count": 274,
+      "count": 242,
       "firstId": "GIFT_000001",
-      "lastId": "GIFT_000286"
+      "lastId": "GIFT_000255"
     },
     {
       "partId": "part-02",
       "folderPath": "src/data/gift-parts/part-02",
       "publicJsonPath": "public/gifts-parts/part-02.json",
-      "count": 274,
-      "firstId": "GIFT_000287",
-      "lastId": "GIFT_000560"
+      "count": 242,
+      "firstId": "GIFT_000256",
+      "lastId": "GIFT_000497"
     },
     {
       "partId": "part-03",
       "folderPath": "src/data/gift-parts/part-03",
       "publicJsonPath": "public/gifts-parts/part-03.json",
-      "count": 274,
-      "firstId": "GIFT_000561",
-      "lastId": "GIFT_000834"
+      "count": 242,
+      "firstId": "GIFT_000498",
+      "lastId": "GIFT_000740"
     },
     {
       "partId": "part-04",
       "folderPath": "src/data/gift-parts/part-04",
       "publicJsonPath": "public/gifts-parts/part-04.json",
-      "count": 274,
-      "firstId": "GIFT_000835",
-      "lastId": "GIFT_001058"
+      "count": 241,
+      "firstId": "GIFT_000741",
+      "lastId": "GIFT_000982"
+    },
+    {
+      "partId": "part-05",
+      "folderPath": "src/data/gift-parts/part-05",
+      "publicJsonPath": "public/gifts-parts/part-05.json",
+      "count": 241,
+      "firstId": "GIFT_000983",
+      "lastId": "GIFT_001310"
     }
   ]
 }

@@ -4,6 +4,7 @@ import {GIFT_PART_TUPLES as PART_01_TUPLES} from './gift-parts/part-01/gifts';
 import {GIFT_PART_TUPLES as PART_02_TUPLES} from './gift-parts/part-02/gifts';
 import {GIFT_PART_TUPLES as PART_03_TUPLES} from './gift-parts/part-03/gifts';
 import {GIFT_PART_TUPLES as PART_04_TUPLES} from './gift-parts/part-04/gifts';
+import {GIFT_PART_TUPLES as PART_05_TUPLES} from './gift-parts/part-05/gifts';
 
 export interface EmbeddedGiftEntry extends MergedGiftEntry {
   embeddedVideoUrl: string;
@@ -26,33 +27,41 @@ export const GIFT_PARTS_INFO: GiftShardMeta[] = [
     "partId": "part-01",
     "folderPath": "src/data/gift-parts/part-01",
     "publicJsonPath": "public/gifts-parts/part-01.json",
-    "count": 274,
+    "count": 242,
     "firstId": "GIFT_000001",
-    "lastId": "GIFT_000286"
+    "lastId": "GIFT_000255"
   },
   {
     "partId": "part-02",
     "folderPath": "src/data/gift-parts/part-02",
     "publicJsonPath": "public/gifts-parts/part-02.json",
-    "count": 274,
-    "firstId": "GIFT_000287",
-    "lastId": "GIFT_000560"
+    "count": 242,
+    "firstId": "GIFT_000256",
+    "lastId": "GIFT_000497"
   },
   {
     "partId": "part-03",
     "folderPath": "src/data/gift-parts/part-03",
     "publicJsonPath": "public/gifts-parts/part-03.json",
-    "count": 274,
-    "firstId": "GIFT_000561",
-    "lastId": "GIFT_000834"
+    "count": 242,
+    "firstId": "GIFT_000498",
+    "lastId": "GIFT_000740"
   },
   {
     "partId": "part-04",
     "folderPath": "src/data/gift-parts/part-04",
     "publicJsonPath": "public/gifts-parts/part-04.json",
-    "count": 274,
-    "firstId": "GIFT_000835",
-    "lastId": "GIFT_001058"
+    "count": 241,
+    "firstId": "GIFT_000741",
+    "lastId": "GIFT_000982"
+  },
+  {
+    "partId": "part-05",
+    "folderPath": "src/data/gift-parts/part-05",
+    "publicJsonPath": "public/gifts-parts/part-05.json",
+    "count": 241,
+    "firstId": "GIFT_000983",
+    "lastId": "GIFT_001310"
   }
 ];
 
@@ -63,14 +72,23 @@ const RAW: CompactDirectTuple[] = [
   ...PART_02_TUPLES,
   ...PART_03_TUPLES,
   ...PART_04_TUPLES,
+  ...PART_05_TUPLES,
 ];
 
 export const EMBEDDED_GIFTS: EmbeddedGiftEntry[] = RAW.map(
   ([id, name, categoryId, file, size, duration, width, height, mergedAt, flags, coverTime]) => {
+    const cleanFile = file.split(/[?#]/)[0].toLowerCase();
+    const format: EmbeddedGiftEntry['format'] = cleanFile.endsWith('.svga')
+      ? 'svga'
+      : cleanFile.endsWith('.webp')
+        ? 'webp'
+        : cleanFile.endsWith('.png')
+          ? 'png'
+          : 'mp4';
     return {
       id,
       name,
-      format: 'mp4',
+      format,
       file,
       thumbnail: null,
       embeddedVideoUrl: file,

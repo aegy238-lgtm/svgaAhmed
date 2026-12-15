@@ -1,4 +1,5 @@
 export type AppLanguage = 'ar' | 'en';
+export type GiftFormat = 'mp4' | 'svga' | 'webp' | 'png';
 
 export interface Category {
   id: string;
@@ -12,7 +13,7 @@ export interface Gift {
   id: string;
   name: string;
   categoryId: string;
-  format: 'mp4';
+  format: GiftFormat;
   size: number;
   originalSize?: number;
   optimized?: boolean;
@@ -42,7 +43,7 @@ export interface Gift {
 export interface MergedGiftEntry {
   id: string;
   name: string;
-  format: 'mp4';
+  format: GiftFormat;
   file: string;
   thumbnail?: string | null;
   coverTime?: number;

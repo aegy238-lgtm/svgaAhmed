@@ -20,6 +20,7 @@ import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultC
 import type {
   Category,
   Gift,
+  GiftFormat,
   MediaConfig,
   MergedGiftEntry,
   ResourceFolderLink,
@@ -325,6 +326,126 @@ function resolveWithCdn(relativeOrUrl: string | null | undefined, cdnBaseUrl: st
   if (!cdnBaseUrl) return relativeOrUrl;
   const cleanRel = relativeOrUrl.startsWith('/') ? relativeOrUrl : `/${relativeOrUrl}`;
   return `${cdnBaseUrl}${cleanRel}`;
+}
+
+function inferGiftFormatServer(fileOrUrl?: string | null, explicitFormat?: string | null): GiftFormat {
+  const clean = (fileOrUrl || '').split(/[?#]/)[0].trim().toLowerCase();
+  if (clean.endsWith('.svga')) return 'svga';
+  if (clean.endsWith('.webp')) return 'webp';
+  if (clean.endsWith('.png')) return 'png';
+  if (clean.endsWith('.mp4')) return 'mp4';
+  const exp = (explicitFormat || '').trim().toLowerCase();
+  if (exp === 'svga' || exp === 'webp' || exp === 'png' || exp === 'mp4') return exp;
+  return 'mp4';
+}
+
+function getFormatMimeServer(format: GiftFormat): string {
+  switch (format) {
+    case 'svga':
+      return 'application/octet-stream';
+    case 'webp':
+      return 'image/webp';
+    case 'png':
+      return 'image/png';
+    default:
+      return 'video/mp4';
+  }
+}
+
+function parseSvgaMovieParams(inflated: Buffer): {width: number; height: number; duration: number} {
+  let offset = 0;
+  const readVarint = (): number => {
+    let result = 0;
+    let shift = 0;
+    while (offset < inflated.length) {
+      const byte = inflated[offset++];
+      result |= (byte & 0x7f) << shift;
+      if ((byte & 0x80) === 0) return result >>> 0;
+      shift += 7;
+      if (shift > 35) break;
+    }
+    return result >>> 0;
+  };
+  const skipField = (wireType: number) => {
+    if (wireType === 0) {
+      readVarint();
+    } else if (wireType === 1) {
+      offset += 8;
+    } else if (wireType === 2) {
+      const len = readVarint();
+      offset += len;
+    } else if (wireType === 5) {
+      offset += 4;
+    } else {
+      offset = inflated.length;
+    }
+  };
+
+  while (offset < inflated.length) {
+    const tag = readVarint();
+    const fieldNumber = tag >>> 3;
+    const wireType = tag & 0x7;
+    if (fieldNumber === 2 && wireType === 2) {
+      const len = readVarint();
+      const end = Math.min(offset + len, inflated.length);
+      let viewBoxWidth = 0;
+      let viewBoxHeight = 0;
+      let fps = 20;
+      let frames = 0;
+      while (offset < end) {
+        const subTag = readVarint();
+        const subField = subTag >>> 3;
+        const subWire = subTag & 0x7;
+        if (subField === 1 && subWire === 5 && offset + 4 <= end) {
+          viewBoxWidth = inflated.readFloatLE(offset);
+          offset += 4;
+        } else if (subField === 2 && subWire === 5 && offset + 4 <= end) {
+          viewBoxHeight = inflated.readFloatLE(offset);
+          offset += 4;
+        } else if (subField === 3 && subWire === 0) {
+          fps = readVarint();
+        } else if (subField === 4 && subWire === 0) {
+          frames = readVarint();
+        } else {
+          skipField(subWire);
+        }
+      }
+      const duration = fps > 0 && frames > 0 ? Number((frames / fps).toFixed(2)) : 0;
+      return {
+        width: Number.isFinite(viewBoxWidth) && viewBoxWidth > 0 ? Math.round(viewBoxWidth) : 0,
+        height: Number.isFinite(viewBoxHeight) && viewBoxHeight > 0 ? Math.round(viewBoxHeight) : 0,
+        duration,
+      };
+    } else {
+      skipField(wireType);
+    }
+  }
+  return {width: 0, height: 0, duration: 0};
+}
+
+async function probeSvgaRemote(url: string): Promise<{size: number; width: number; height: number; duration: number}> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(url, {
+      headers: {'User-Agent': 'Mozilla/5.0'},
+      signal: controller.signal,
+    });
+    if (!res.ok) return {size: 0, width: 0, height: 0, duration: 0};
+    const buf = Buffer.from(await res.arrayBuffer());
+    const size = buf.length;
+    try {
+      const inflated = zlib.inflateSync(buf);
+      const parsed = parseSvgaMovieParams(inflated);
+      return {size, ...parsed};
+    } catch {
+      return {size, width: 0, height: 0, duration: 0};
+    }
+  } catch {
+    return {size: 0, width: 0, height: 0, duration: 0};
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function writeEmbeddedGiftsModule(entries: MergedGiftEntry[]) {
@@ -633,15 +754,22 @@ function buildLibraryResponse(isDevMode: boolean) {
         : `/gifts/${gift.id}.mp4`
       : null;
 
+    const inferredFormat = inferGiftFormatServer(
+      gift.externalVideoUrl || gift.videoUrl || manifestEntry?.file,
+      gift.format || manifestEntry?.format,
+    );
+
     if (
       gift.merged !== actuallyMerged ||
       gift.mergedFilePath !== mergedFilePath ||
       gift.thumbnailUrl !== null ||
-      gift.thumbnailFileName !== null
+      gift.thumbnailFileName !== null ||
+      gift.format !== inferredFormat
     ) {
       dirty = true;
       gifts.push({
         ...gift,
+        format: inferredFormat,
         thumbnailFileName: null,
         thumbnailUrl: null,
         merged: actuallyMerged,
@@ -657,6 +785,7 @@ function buildLibraryResponse(isDevMode: boolean) {
 
   function manifestEntryToGift(entry: MergedGiftEntry, now: string): Gift {
     const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file);
+    const format = inferGiftFormatServer(entry.file, entry.format);
     const localPath = `/gifts/${entry.id}.mp4`;
     const videoUrl = isExternal ? entry.file : resolveWithCdn(localPath, cdnBaseUrl) || localPath;
     const fallbackVideoUrl = !isExternal && videoUrl !== localPath ? localPath : undefined;
@@ -665,7 +794,7 @@ function buildLibraryResponse(isDevMode: boolean) {
       id: entry.id,
       name: entry.name,
       categoryId: entry.categoryId || 'animated-gifts',
-      format: 'mp4',
+      format,
       size: entry.size || 0,
       originalSize: entry.originalSize || entry.size || 0,
       optimized: Boolean(entry.optimized),
@@ -677,7 +806,7 @@ function buildLibraryResponse(isDevMode: boolean) {
       featured: Boolean(entry.featured),
       sourceType: isExternal ? 'external' : 'local',
       externalVideoUrl: isExternal ? entry.file : null,
-      videoFileName: `${entry.id}.mp4`,
+      videoFileName: `${entry.id}.${format}`,
       thumbnailFileName: null,
       videoUrl,
       fallbackVideoUrl,
@@ -826,10 +955,11 @@ function mergeGiftRecord(
       return {status: 'duplicate'};
     }
     const now = new Date().toISOString();
+    const format = inferGiftFormatServer(extUrl, gift.format);
     const entry: MergedGiftEntry = {
       id: gift.id,
       name: gift.name,
-      format: 'mp4',
+      format,
       file: extUrl,
       thumbnail: null,
       categoryId: gift.categoryId,
@@ -1501,8 +1631,9 @@ async function startServer() {
         return;
       }
 
+      const streamMime = getFormatMimeServer(inferGiftFormatServer(candidateUrl));
       res.status(upstream.status === 206 ? 206 : 200);
-      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Type', streamMime);
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       res.setHeader('Access-Control-Allow-Origin', '*');
@@ -1632,9 +1763,10 @@ async function startServer() {
         return;
       }
 
+      const downloadFormat = inferGiftFormatServer(candidateUrl, gift?.format || mEntry?.format);
       const contentLength = upstream.headers.get('content-length');
-      res.setHeader('Content-Type', 'video/mp4');
-      res.setHeader('Content-Disposition', `attachment; filename="${id}.mp4"`);
+      res.setHeader('Content-Type', getFormatMimeServer(downloadFormat));
+      res.setHeader('Content-Disposition', `attachment; filename="${id}.${downloadFormat}"`);
       res.setHeader('Cache-Control', 'public, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       if (contentLength) {
@@ -2354,6 +2486,7 @@ async function startServer() {
     featured?: boolean;
   }): Promise<Gift> {
     const parsedUrl = new URL(params.videoUrl);
+    const format = inferGiftFormatServer(parsedUrl.toString());
     const urlBaseName = path.basename(parsedUrl.pathname, path.extname(parsedUrl.pathname)) || params.id;
     const name = sanitizeDisplayName(params.name, urlBaseName);
 
@@ -2368,8 +2501,15 @@ async function startServer() {
     let height =
       Number.isFinite(params.height) && (params.height ?? 0) > 0 ? Math.round(params.height as number) : undefined;
 
-    // Auto-probe remote MP4 for duration, dimensions & size when not supplied
-    if (duration === 0 || size === 0 || !width || !height) {
+    if (format === 'svga') {
+      if (duration === 0 || size === 0 || !width || !height) {
+        const svgaInfo = await probeSvgaRemote(parsedUrl.toString());
+        if (duration === 0 && svgaInfo.duration > 0) duration = svgaInfo.duration;
+        if (size === 0 && svgaInfo.size > 0) size = svgaInfo.size;
+        if (!width && svgaInfo.width > 0) width = svgaInfo.width;
+        if (!height && svgaInfo.height > 0) height = svgaInfo.height;
+      }
+    } else if (duration === 0 || size === 0 || !width || !height) {
       const probed = await probeMp4(parsedUrl.toString());
       if (duration === 0 && probed.duration > 0) duration = probed.duration;
       if (size === 0 && probed.size > 0) size = probed.size;
@@ -2382,7 +2522,7 @@ async function startServer() {
       id: params.id,
       name,
       categoryId: params.categoryId,
-      format: 'mp4',
+      format,
       size,
       duration,
       coverTime,
@@ -2391,7 +2531,7 @@ async function startServer() {
       featured: Boolean(params.featured),
       sourceType: 'external',
       externalVideoUrl: parsedUrl.toString(),
-      videoFileName: `${params.id}.mp4`,
+      videoFileName: `${params.id}.${format}`,
       thumbnailFileName: null,
       videoUrl: parsedUrl.toString(),
       thumbnailUrl: null,

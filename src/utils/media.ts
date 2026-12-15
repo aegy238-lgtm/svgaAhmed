@@ -1,8 +1,44 @@
+import type {GiftFormat} from '../types/gift';
+
 export interface ExtractedVideoInfo {
   duration: number;
   width: number;
   height: number;
   playable: boolean;
+}
+
+export function inferGiftFormat(
+  urlOrPath?: string | null,
+  explicitFormat?: string | null,
+): GiftFormat {
+  const cleanUrl = (urlOrPath || '').split(/[?#]/)[0].trim().toLowerCase();
+  if (cleanUrl.endsWith('.svga')) return 'svga';
+  if (cleanUrl.endsWith('.webp')) return 'webp';
+  if (cleanUrl.endsWith('.png')) return 'png';
+  if (cleanUrl.endsWith('.mp4')) return 'mp4';
+
+  const exp = (explicitFormat || '').trim().toLowerCase();
+  if (exp === 'svga' || exp === 'webp' || exp === 'png' || exp === 'mp4') {
+    return exp;
+  }
+  return 'mp4';
+}
+
+export function isAnimatedGiftFormat(format: GiftFormat): boolean {
+  return format === 'mp4' || format === 'svga' || format === 'webp';
+}
+
+export function getMimeTypeForFormat(format: GiftFormat): string {
+  switch (format) {
+    case 'svga':
+      return 'application/octet-stream';
+    case 'webp':
+      return 'image/webp';
+    case 'png':
+      return 'image/png';
+    default:
+      return 'video/mp4';
+  }
 }
 
 /**

@@ -10,6 +10,7 @@ import type {
   MergedGiftEntry,
   ResourceFolderLink,
 } from '../types/gift';
+import {inferGiftFormat} from './media';
 import {readCachedLibrarySnapshot, saveCachedLibrarySnapshot} from './phoneCache';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
@@ -38,6 +39,7 @@ function embeddedEntryToGift(
 ): Gift {
   const isExternal = entry.sourceType === 'external' || /^https?:\/\//i.test(entry.file || '');
   const rawVideo = entry.embeddedVideoUrl || entry.file || `/gifts/${entry.id}.mp4`;
+  const format = inferGiftFormat(rawVideo, entry.format);
   const videoUrl = isExternal ? rawVideo : resolveStaticUrl(rawVideo, cdnBaseUrl) || rawVideo;
   const fallbackVideoUrl = !isExternal && videoUrl !== rawVideo ? rawVideo : undefined;
   const stamp = entry.mergedAt || fallbackNow;
@@ -46,7 +48,7 @@ function embeddedEntryToGift(
     id: entry.id,
     name: entry.name,
     categoryId: entry.categoryId || 'animated-gifts',
-    format: 'mp4' as const,
+    format,
     size: entry.size || 0,
     originalSize: entry.originalSize || entry.size || 0,
     optimized: Boolean(entry.optimized),
@@ -58,7 +60,7 @@ function embeddedEntryToGift(
     featured: Boolean(entry.featured),
     sourceType: isExternal ? ('external' as const) : ('local' as const),
     externalVideoUrl: isExternal ? rawVideo : null,
-    videoFileName: `${entry.id}.mp4`,
+    videoFileName: `${entry.id}.${format}`,
     thumbnailFileName: null,
     videoUrl,
     fallbackVideoUrl,
@@ -323,6 +325,10 @@ export async function fetchLibrary(): Promise<LibraryData> {
         const embedded = embeddedById.get(gift.id);
         if (!embedded) return gift;
 
+        const format = inferGiftFormat(
+          gift.externalVideoUrl || gift.videoUrl || embedded.file,
+          gift.format || embedded.format,
+        );
         if (!data.isDevMode || gift.videoAvailable === false) {
           const recoveredUrl =
             gift.videoAvailable === false
@@ -330,6 +336,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
               : gift.videoUrl || embedded.embeddedVideoUrl;
           return {
             ...gift,
+            format,
             videoUrl: recoveredUrl,
             fallbackVideoUrl:
               gift.fallbackVideoUrl ||
@@ -344,6 +351,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
 
         return {
           ...gift,
+          format,
           fallbackVideoUrl: gift.fallbackVideoUrl,
           thumbnailUrl: null,
         };
