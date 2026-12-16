@@ -37,6 +37,7 @@ import {
   DEFAULT_OWNER_WHATSAPP,
   deleteStudioAdminCode,
   fetchStudioAdminStatus,
+  isInMemoryAdminAuthenticated,
   listStudioAdminCodes,
   loginStudioAdmin,
   loginStudioAdminWithFirebaseToken,
@@ -254,8 +255,10 @@ export function ActivationGateModal({
               lang={lang}
               currentUser={firebaseUser}
               onSuccess={(user) => {
-                setFirebaseUser(user);
-                if (user.displayName) setCustomerName(user.displayName);
+                if (user) {
+                  setFirebaseUser(user);
+                  if (user.displayName) setCustomerName(user.displayName);
+                }
               }}
               onNotify={onNotify}
             />
@@ -494,7 +497,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
           // Fall through
         }
       }
-      if ((isDevMode || st.isDevEnv) && !st.authenticated) {
+      if ((isDevMode && (isFirebaseAdminUser(auth.currentUser) || isInMemoryAdminAuthenticated())) && !st.authenticated) {
         const ok = await obtainDevAdminSession();
         if (ok) {
           st = await fetchStudioAdminStatus();
@@ -715,8 +718,10 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
               currentUser={adminUser}
               onSuccess={async (user) => {
                 try {
-                  const idToken = await user.getIdToken();
-                  await loginStudioAdminWithFirebaseToken(idToken);
+                  if (user) {
+                    const idToken = await user.getIdToken();
+                    await loginStudioAdminWithFirebaseToken(idToken);
+                  }
                   await hydrate();
                 } catch (err) {
                   onNotify(
@@ -898,18 +903,17 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
             </h3>
           </div>
 
-          {!status.isDevEnv && (
-            <button
-              type="button"
-              onClick={() => {
-                clearInMemoryAdminToken();
-                void hydrate();
-              }}
-              className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
-            >
-              {isAr ? 'قفل الجلسة' : 'Lock Session'}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              clearInMemoryAdminToken();
+              void signOutFirebase();
+              void hydrate();
+            }}
+            className="text-[11px] text-slate-400 hover:text-white cursor-pointer"
+          >
+            {isAr ? 'قفل الجلسة' : 'Lock Session'}
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">

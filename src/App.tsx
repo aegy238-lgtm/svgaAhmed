@@ -80,7 +80,10 @@ import {
   prewarmInitialGiftsInBackground,
   probeStreamProxySupport,
 } from './utils/phoneCache';
-import {redeemStudioActivationCode} from './utils/studioActivationClient';
+import {
+  isInMemoryAdminAuthenticated,
+  redeemStudioActivationCode,
+} from './utils/studioActivationClient';
 import {
   pauseOtherWarmVideos,
   preconnectUrlOrigin,
@@ -150,6 +153,9 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+  const [adminSessionUnlocked, setAdminSessionUnlocked] = useState<boolean>(() =>
+    isInMemoryAdminAuthenticated(),
+  );
 
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((user) => {
@@ -157,6 +163,10 @@ export default function App() {
     });
     return unsub;
   }, []);
+
+  const isAdminAuthorized =
+    isFirebaseAdminUser(firebaseUser) ||
+    (adminSessionUnlocked && isInMemoryAdminAuthenticated());
 
   // Double-layer Dev-Only Gate:
   // 1) Vite static build check (import.meta.env.DEV is statically false in production builds)
@@ -918,14 +928,17 @@ export default function App() {
         </div>
       ) : activeView === 'dashboard' && canShowDashboard ? (
         <main className="flex-1">
-          {!isFirebaseAdminUser(firebaseUser) ? (
+          {!isAdminAuthorized ? (
             <div className="max-w-md mx-auto px-4 py-12">
               <div className="rounded-2xl bg-[#0A101B] border border-[#2DD4BF]/30 p-6 shadow-2xl">
                 <AuthFormView
                   mode="admin"
                   lang={lang}
                   currentUser={firebaseUser}
-                  onSuccess={(user) => setFirebaseUser(user)}
+                  onSuccess={(user) => {
+                    if (user) setFirebaseUser(user);
+                    setAdminSessionUnlocked(true);
+                  }}
                   onCancel={() => {
                     setDashboardTab('gifts');
                     setActiveView('showcase');
@@ -984,6 +997,7 @@ export default function App() {
                 onImportBackup={handleImportBackup}
                 onRefreshLibrary={refreshLibrary}
                 onAtomicDeleteAll={handleAtomicDeleteAll}
+                onAdminLogout={() => setAdminSessionUnlocked(false)}
                 onNotify={notify}
               />
             </Suspense>

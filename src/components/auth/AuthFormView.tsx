@@ -13,9 +13,10 @@ import {
   User as UserIcon,
   UserPlus,
 } from 'lucide-react';
-import {type FormEvent, useState} from 'react';
+import {type FormEvent, useEffect, useState} from 'react';
 import {
   ADMIN_EMAIL,
+  auth,
   isFirebaseAdminUser,
   loginWithEmailPassword,
   registerWithEmailPassword,
@@ -25,6 +26,13 @@ import {
 } from '../../firebase';
 import {upsertUserProfileInFirestore} from '../../services/firebaseSync';
 import type {AppLanguage} from '../../types/gift';
+import {
+  bootstrapStudioAdminPasscode,
+  fetchStudioAdminStatus,
+  loginStudioAdmin,
+  loginStudioAdminWithFirebaseToken,
+  type StudioAdminStatus,
+} from '../../utils/studioActivationClient';
 
 export interface AuthFormViewProps {
   mode: 'customer' | 'admin';
@@ -32,7 +40,7 @@ export interface AuthFormViewProps {
   currentUser?: User | null;
   title?: string;
   subtitle?: string;
-  onSuccess?: (user: User) => void;
+  onSuccess?: (user?: User) => void;
   onCancel?: () => void;
   onNotify?: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
@@ -87,6 +95,7 @@ export function AuthFormView({
   const isAdminMode = mode === 'admin';
 
   const [tab, setTab] = useState<'login' | 'register'>('login');
+  const [adminStatus, setAdminStatus] = useState<StudioAdminStatus | null>(null);
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState(isAdminMode ? ADMIN_EMAIL : '');
   const [password, setPassword] = useState('');
@@ -97,6 +106,21 @@ export function AuthFormView({
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
   const nonAdminSignedIn = isAdminMode && currentUser && !isFirebaseAdminUser(currentUser);
+
+  useEffect(() => {
+    if (!isAdminMode) return;
+    let active = true;
+    void fetchStudioAdminStatus().then((st) => {
+      if (!active) return;
+      setAdminStatus(st);
+      if (!st.hasPasscode) {
+        setTab('register');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isAdminMode]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -134,6 +158,84 @@ export function AuthFormView({
 
     setBusy(true);
     try {
+      if (isAdminMode) {
+        let fbUser: User | undefined;
+
+        if (tab === 'register') {
+          try {
+            fbUser = await registerWithEmailPassword(trimmedEmail, password);
+            await upsertUserProfileInFirestore(fbUser).catch(() => null);
+          } catch (fbErr) {
+            const raw = fbErr instanceof Error ? fbErr.message : String(fbErr);
+            if (raw.toLowerCase().includes('auth/email-already-in-use')) {
+              fbUser = await loginWithEmailPassword(trimmedEmail, password);
+            } else if (!raw.toLowerCase().includes('auth/operation-not-allowed')) {
+              throw fbErr;
+            }
+          }
+
+          if (!adminStatus?.hasPasscode) {
+            await bootstrapStudioAdminPasscode(password, trimmedEmail);
+          } else {
+            await loginStudioAdmin(password, trimmedEmail).catch(async () => {
+              if (fbUser) {
+                await loginStudioAdminWithFirebaseToken(await fbUser.getIdToken());
+              }
+            });
+          }
+
+          if (fbUser) {
+            await loginStudioAdminWithFirebaseToken(await fbUser.getIdToken()).catch(() => {});
+          }
+
+          onNotify?.(
+            'success',
+            isAr ? 'تم إعداد حساب الإدارة وتسجيل الدخول بنجاح' : 'Admin account configured & signed in',
+            trimmedEmail,
+          );
+          onSuccess?.(fbUser);
+          return;
+        }
+
+        // Admin login flow: try Firebase Auth first, then server-verified passcode for ADMIN_EMAIL
+        try {
+          fbUser = await loginWithEmailPassword(trimmedEmail, password);
+          await upsertUserProfileInFirestore(fbUser).catch(() => null);
+          await loginStudioAdminWithFirebaseToken(await fbUser.getIdToken());
+          onNotify?.(
+            'success',
+            isAr ? 'تم تسجيل دخول الإدارة بنجاح' : 'Admin signed in successfully',
+            trimmedEmail,
+          );
+          onSuccess?.(fbUser);
+          return;
+        } catch (fbErr) {
+          try {
+            await loginStudioAdmin(password, trimmedEmail);
+            onNotify?.(
+              'success',
+              isAr ? 'تم تسجيل دخول الإدارة بنجاح' : 'Admin signed in successfully',
+              trimmedEmail,
+            );
+            onSuccess?.(auth.currentUser ?? undefined);
+            return;
+          } catch {
+            if (adminStatus && !adminStatus.hasPasscode) {
+              setTab('register');
+              setConfirmPassword('');
+              setErrorMsg(
+                isAr
+                  ? 'لم يتم تعيين كلمة مرور الإدارة بعد. أدخل تأكيد كلمة المرور واضغط تعيين للدخول.'
+                  : 'Admin password is not configured yet. Confirm password below to set it for first run.',
+              );
+              return;
+            }
+            throw fbErr;
+          }
+        }
+      }
+
+      // Customer login / registration flow
       const user =
         tab === 'register'
           ? await registerWithEmailPassword(trimmedEmail, password, displayName)
@@ -141,19 +243,17 @@ export function AuthFormView({
 
       await upsertUserProfileInFirestore(user).catch(() => null);
 
-      if (tab === 'register') {
-        onNotify?.(
-          'success',
-          isAr ? 'تم إنشاء الحساب بنجاح' : 'Account created successfully',
-          user.email || undefined,
-        );
-      } else {
-        onNotify?.(
-          'success',
-          isAr ? 'تم تسجيل الدخول بنجاح' : 'Signed in successfully',
-          user.email || undefined,
-        );
-      }
+      onNotify?.(
+        'success',
+        tab === 'register'
+          ? isAr
+            ? 'تم إنشاء الحساب بنجاح'
+            : 'Account created successfully'
+          : isAr
+            ? 'تم تسجيل الدخول بنجاح'
+            : 'Signed in successfully',
+        user.email || undefined,
+      );
 
       onSuccess?.(user);
     } catch (err) {
@@ -203,6 +303,9 @@ export function AuthFormView({
         return;
       }
       await upsertUserProfileInFirestore(user).catch(() => null);
+      if (isAdminMode) {
+        await loginStudioAdminWithFirebaseToken(await user.getIdToken()).catch(() => {});
+      }
       onNotify?.(
         'success',
         isAr ? 'تم تسجيل الدخول عبر Google' : 'Signed in with Google',
@@ -450,8 +553,8 @@ export function AuthFormView({
             {tab === 'register'
               ? isAdminMode
                 ? isAr
-                  ? 'إنشاء حساب الإدارة والدخول'
-                  : 'Create Admin Account'
+                  ? 'تعيين كلمة المرور والدخول'
+                  : 'Set Admin Password & Enter'
                 : isAr
                   ? 'إنشاء الحساب والمتابعة'
                   : 'Create Account & Continue'

@@ -47,6 +47,7 @@ export interface StudioAdminStatus {
   isDevEnv: boolean;
   authenticated: boolean;
   whatsappPhone?: string;
+  adminEmail?: string;
 }
 
 // Keep tokens strictly in JS memory (never in localStorage/sessionStorage)
@@ -280,6 +281,10 @@ export function clearInMemoryAdminToken(): void {
   inMemoryAdminToken = null;
 }
 
+export function isInMemoryAdminAuthenticated(): boolean {
+  return Boolean(inMemoryAdminToken);
+}
+
 export async function fetchStudioAdminStatus(): Promise<StudioAdminStatus> {
   const res = await fetch('/api/studio/admin/status', {
     headers: getAdminHeaders(),
@@ -308,11 +313,14 @@ export async function obtainDevAdminSession(): Promise<boolean> {
   }
 }
 
-export async function bootstrapStudioAdminPasscode(passcode: string): Promise<string> {
+export async function bootstrapStudioAdminPasscode(
+  passcode: string,
+  email?: string,
+): Promise<string> {
   const res = await fetch('/api/studio/admin/bootstrap', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Requested-With': 'fetch'},
-    body: JSON.stringify({passcode}),
+    body: JSON.stringify({passcode, email}),
   });
   const data = (await res.json().catch(() => ({}))) as {
     adminToken?: string;
@@ -326,11 +334,11 @@ export async function bootstrapStudioAdminPasscode(passcode: string): Promise<st
   return data.message || 'تم تعيين كلمة المرور بنجاح';
 }
 
-export async function loginStudioAdmin(passcode: string): Promise<void> {
+export async function loginStudioAdmin(passcode: string, email?: string): Promise<void> {
   const res = await fetch('/api/studio/admin/login', {
     method: 'POST',
     headers: {'Content-Type': 'application/json', 'X-Requested-With': 'fetch'},
-    body: JSON.stringify({passcode}),
+    body: JSON.stringify({passcode, email}),
   });
   const data = (await res.json().catch(() => ({}))) as {adminToken?: string; error?: string};
   if (!res.ok || !data.adminToken) {

@@ -22,7 +22,7 @@ import {
   parseShardedEmbeddedGiftsFromDisk,
   writeShardedGiftManifestFiles,
 } from './server/giftShards.ts';
-import {ActivationStore} from './server/activationStore.ts';
+import {ActivationStore, ADMIN_EMAIL} from './server/activationStore.ts';
 import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
 import type {
   Category,
@@ -2143,6 +2143,7 @@ async function startServer() {
       isDevEnv: isDevEnvironment(req),
       authenticated: activationStore.verifyAdminToken(bearer),
       whatsappPhone: activationStore.getWhatsappPhone(),
+      adminEmail: ADMIN_EMAIL,
     });
   });
 
@@ -2160,6 +2161,11 @@ async function startServer() {
       res.status(403).json({error: 'طلب غير مصرح به'});
       return;
     }
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (email && email !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({error: `هذا الحساب غير مصرح له (${ADMIN_EMAIL} فقط)`});
+      return;
+    }
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
     const result = activationStore.bootstrapAdminPasscode(passcode);
     if (!result.ok) {
@@ -2167,12 +2173,17 @@ async function startServer() {
       return;
     }
     const adminToken = activationStore.issueAdminToken();
-    res.json({adminToken, message: 'تم تعيين كلمة مرور إدارة الأكواد بنجاح'});
+    res.json({adminToken, email: ADMIN_EMAIL, message: 'تم تعيين كلمة مرور الإدارة بنجاح'});
   });
 
   app.post('/api/studio/admin/login', (req, res) => {
     if (!verifySameOriginMutation(req)) {
       res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+    if (email && email !== ADMIN_EMAIL.toLowerCase()) {
+      res.status(403).json({error: `هذا الحساب غير مصرح له (${ADMIN_EMAIL} فقط)`});
       return;
     }
     const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
@@ -2181,7 +2192,7 @@ async function startServer() {
       return;
     }
     const adminToken = activationStore.issueAdminToken();
-    res.json({adminToken});
+    res.json({adminToken, email: ADMIN_EMAIL});
   });
 
   app.post('/api/studio/admin/firebase-login', async (req, res) => {

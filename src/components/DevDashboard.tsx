@@ -31,6 +31,7 @@ import {
 import type {User} from 'firebase/auth';
 import {useEffect, useRef, useState} from 'react';
 import {
+  ADMIN_EMAIL,
   onFirebaseAuthStateChanged,
   refreshFirebaseUser,
   resendFirebaseVerification,
@@ -46,6 +47,7 @@ import type {
 } from '../types/gift';
 import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
+import {clearInMemoryAdminToken} from '../utils/studioActivationClient';
 import {AdminCodesPanel} from './studio/ActivationModals';
 
 interface DevDashboardProps {
@@ -94,6 +96,7 @@ interface DevDashboardProps {
   onImportBackup: (file: File) => Promise<void>;
   onRefreshLibrary: () => Promise<void>;
   onAtomicDeleteAll: () => Promise<void>;
+  onAdminLogout?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -127,6 +130,7 @@ export function DevDashboard({
   onImportBackup,
   onRefreshLibrary,
   onAtomicDeleteAll,
+  onAdminLogout,
   onNotify,
 }: DevDashboardProps) {
   const isAr = lang === 'ar';
@@ -530,7 +534,9 @@ export function DevDashboard({
   };
 
   const handleAdminSignOut = async () => {
-    await signOutFirebase();
+    clearInMemoryAdminToken();
+    await signOutFirebase().catch(() => {});
+    onAdminLogout?.();
     onNotify('info', isAr ? 'تم تسجيل الخروج من حساب لوحة التحكم' : 'Signed out of admin account');
   };
 
@@ -731,44 +737,42 @@ export function DevDashboard({
             </span>
           </button>
 
-          {firebaseUser && (
-            <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 h-9 text-xs text-emerald-200">
-              <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
-                {firebaseUser.email}
-              </span>
-              {!firebaseUser.emailVerified && (
-                <>
-                  <button
-                    type="button"
-                    disabled={verifyingEmailBusy}
-                    onClick={handleResendAdminVerification}
-                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer"
-                    title={isAr ? 'إرسال رابط تأكيد البريد لتمكين الحفظ على Firebase' : 'Verify email for Firestore admin writes'}
-                  >
-                    {isAr ? 'تأكيد البريد' : 'Verify'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={verifyingEmailBusy}
-                    onClick={handleRefreshAdminStatus}
-                    className="p-1 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
-                    title={isAr ? 'تحديث حالة التأكيد' : 'Refresh status'}
-                  >
-                    <RefreshCw className={`w-3 h-3 ${verifyingEmailBusy ? 'animate-spin' : ''}`} />
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={handleAdminSignOut}
-                className="p-1 rounded hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 cursor-pointer"
-                title={isAr ? 'تسجيل الخروج من لوحة التحكم' : 'Sign out of admin dashboard'}
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+          <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 h-9 text-xs text-emerald-200">
+            <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
+              {firebaseUser?.email || ADMIN_EMAIL}
+            </span>
+            {firebaseUser && !firebaseUser.emailVerified && (
+              <>
+                <button
+                  type="button"
+                  disabled={verifyingEmailBusy}
+                  onClick={handleResendAdminVerification}
+                  className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer"
+                  title={isAr ? 'إرسال رابط تأكيد البريد لتمكين الحفظ على Firebase' : 'Verify email for Firestore admin writes'}
+                >
+                  {isAr ? 'تأكيد البريد' : 'Verify'}
+                </button>
+                <button
+                  type="button"
+                  disabled={verifyingEmailBusy}
+                  onClick={handleRefreshAdminStatus}
+                  className="p-1 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
+                  title={isAr ? 'تحديث حالة التأكيد' : 'Refresh status'}
+                >
+                  <RefreshCw className={`w-3 h-3 ${verifyingEmailBusy ? 'animate-spin' : ''}`} />
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={handleAdminSignOut}
+              className="p-1 rounded hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 cursor-pointer"
+              title={isAr ? 'تسجيل الخروج من لوحة التحكم' : 'Sign out of admin dashboard'}
+            >
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
           <button
             type="button"
