@@ -33,6 +33,7 @@ import type {User} from 'firebase/auth';
 import {useEffect, useRef, useState} from 'react';
 import {
   ADMIN_EMAIL,
+  isFirebaseAdminUser,
   onFirebaseAuthStateChanged,
   refreshFirebaseUser,
   resendFirebaseVerification,
@@ -744,7 +745,7 @@ export function DevDashboard({
             <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
               {firebaseUser?.email || ADMIN_EMAIL}
             </span>
-            {firebaseUser && !firebaseUser.emailVerified && (
+            {firebaseUser && !isFirebaseAdminUser(firebaseUser) && !firebaseUser.emailVerified && (
               <>
                 <button
                   type="button"

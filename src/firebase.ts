@@ -16,7 +16,7 @@ import {
 } from 'firebase/auth';
 import {doc, getDoc, getDocFromServer, getFirestore} from 'firebase/firestore';
 
-export const ADMIN_EMAIL = 'hhghjfhjdgkxzz@gmail.com';
+export const ADMIN_EMAIL = 'admin@ahmed-effects.com';
 
 export function isFirebaseAdminUser(user: User | null | undefined): boolean {
   if (!user?.email) return false;

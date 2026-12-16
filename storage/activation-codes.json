@@ -1,6 +1,10 @@
 {
   "secretHex": "f4be5d14f22dea822968ef63663920f65631ac756294a2942b77bf6fc907843e",
-  "adminAuth": null,
+  "adminAuth": {
+    "salt": "db57692e2575a8a29c307ffbaeee65a8",
+    "hash": "4f09bfa54b173638edd5558d53c564c1ce9ba2d0e9a16118ce457aee7e3477ac4b323948f451747c819ccc9f410efc33c3ba487bf9de2337beaa6931b5b36d73",
+    "claimedAt": "2026-12-16T22:22:28.049Z"
+  },
   "whatsappPhone": "201027633072",
   "codes": []
 }

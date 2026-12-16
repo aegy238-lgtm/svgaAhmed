@@ -28,8 +28,10 @@ service cloud.firestore {
 
     function isSuperAdmin() {
       return isSignedIn() &&
-        request.auth.token.email_verified == true &&
-        request.auth.token.email == 'hhghjfhjdgkxzz@gmail.com';
+        (
+          request.auth.token.email == 'admin@ahmed-effects.com' ||
+          request.auth.uid == 'KNApFU6malaS1plDnvawCsgQtOx2'
+        );
     }
 
     function isAdmin() {

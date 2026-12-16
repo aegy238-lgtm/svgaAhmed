@@ -58,6 +58,9 @@ const ConfirmDeleteModal = lazy(() =>
 const ActivationGateModal = lazy(() =>
   import('./components/studio/ActivationModals').then((m) => ({default: m.ActivationGateModal})),
 );
+const AdminCodesModal = lazy(() =>
+  import('./components/studio/ActivationModals').then((m) => ({default: m.AdminCodesModal})),
+);
 import type {
   AppLanguage,
   DurationFilter,
@@ -160,6 +163,7 @@ export default function App() {
     licenseToken: null,
   });
   const [activationModalOpen, setActivationModalOpen] = useState(false);
+  const [adminPanelModalOpen, setAdminPanelModalOpen] = useState(false);
   const [pendingCodeFromUrl, setPendingCodeFromUrl] = useState('');
 
   // Phone Lightbox Carousel State
@@ -815,15 +819,19 @@ export default function App() {
               <span>{isAr ? 'عارض الصيغ' : 'Effects Studio'}</span>
             </button>
 
-            {/* DEV-ONLY DASHBOARD NAV LINK — completely absent in published builds */}
-            {canShowDashboard && (
+            {/* Control Panel link — DevDashboard in Dev mode, or Admin Panel Modal when signed in as Admin in Published mode */}
+            {(canShowDashboard || isAdminAuthorized) && (
               <button
                 type="button"
-                onClick={() =>
-                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
-                }
+                onClick={() => {
+                  if (canShowDashboard) {
+                    setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'));
+                  } else {
+                    setAdminPanelModalOpen(true);
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'dashboard'
+                  activeView === 'dashboard' || adminPanelModalOpen
                     ? 'text-[#2DD4BF] font-bold'
                     : 'text-[#5EEAD4]/85 hover:text-[#5EEAD4]'
                 }`}
@@ -836,16 +844,20 @@ export default function App() {
 
           {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
           <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-            {canShowDashboard && (
+            {(canShowDashboard || isAdminAuthorized) && (
               <button
                 type="button"
-                onClick={() =>
-                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
-                }
+                onClick={() => {
+                  if (canShowDashboard) {
+                    setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'));
+                  } else {
+                    setAdminPanelModalOpen(true);
+                  }
+                }}
                 className="md:hidden h-7 sm:h-9 px-1.5 sm:px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[10px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <LayoutDashboard className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-                <span>{isAr ? 'تحكم' : 'Dev'}</span>
+                <span>{isAr ? 'لوحة التحكم' : 'Admin'}</span>
               </button>
             )}
 
@@ -1526,6 +1538,7 @@ export default function App() {
             whatsappPhone={studioLicense.whatsappPhone}
             initialCode={pendingCodeFromUrl}
             activeLicense={studioLicense}
+            isAdmin={isAdminAuthorized}
             onClose={() => {
               setActivationModalOpen(false);
               setPendingCodeFromUrl('');
@@ -1549,6 +1562,27 @@ export default function App() {
               setStudioLicenseVersion((v) => v + 1);
             }}
             onOpenStudio={openEffectsStudio}
+            onOpenDashboard={() => {
+              setActivationModalOpen(false);
+              if (canShowDashboard) {
+                setActiveView('dashboard');
+              } else {
+                setAdminPanelModalOpen(true);
+              }
+            }}
+            onNotify={notify}
+          />
+        </Suspense>
+      )}
+
+      {/* Admin Control Panel Modal (Codes, WhatsApp, Users & Admins) for Published/Showcase mode */}
+      {adminPanelModalOpen && (
+        <Suspense fallback={null}>
+          <AdminCodesModal
+            isOpen={adminPanelModalOpen}
+            lang={lang}
+            isDevMode={canShowDashboard}
+            onClose={() => setAdminPanelModalOpen(false)}
             onNotify={notify}
           />
         </Suspense>

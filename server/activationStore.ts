@@ -37,7 +37,7 @@ interface AdminAuthState {
 }
 
 export const DEFAULT_WHATSAPP_PHONE = '201027633072';
-export const ADMIN_EMAIL = 'hhghjfhjdgkxzz@gmail.com';
+export const ADMIN_EMAIL = 'admin@ahmed-effects.com';
 const FIREBASE_PROJECT_ID = 'ahmed-effects';
 const FIREBASE_WEB_API_KEY = 'AIzaSyAy4WXopWve015Ecir2GX18dwwpxM_DBJc';
 const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;

@@ -28,12 +28,11 @@ import {
 } from 'lucide-react';
 import {type FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
+  ADMIN_EMAIL,
   auth,
   checkIsFirebaseAdmin,
   isFirebaseAdminUser,
   onFirebaseAuthStateChanged,
-  refreshFirebaseUser,
-  resendFirebaseVerification,
   signOutFirebase,
 } from '../../firebase';
 import type {AppLanguage} from '../../types/gift';
@@ -72,10 +71,12 @@ interface ActivationGateModalProps {
   whatsappPhone?: string;
   initialCode?: string;
   activeLicense?: StudioLicenseState | null;
+  isAdmin?: boolean;
   onClose: () => void;
   onActivated: (license: StudioLicenseState) => void;
   onSignedOut?: () => void;
   onOpenStudio?: () => void;
+  onOpenDashboard?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -85,10 +86,12 @@ export function ActivationGateModal({
   whatsappPhone,
   initialCode,
   activeLicense,
+  isAdmin = false,
   onClose,
   onActivated,
   onSignedOut,
   onOpenStudio,
+  onOpenDashboard,
   onNotify,
 }: ActivationGateModalProps) {
   const isAr = lang === 'ar';
@@ -99,6 +102,9 @@ export function ActivationGateModal({
   const [requestedPlan, setRequestedPlan] = useState<ActivationPlan>('permanent');
   const [requestRef, setRequestRef] = useState('');
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+  const [checkedUserIsAdmin, setCheckedUserIsAdmin] = useState<boolean>(() =>
+    isFirebaseAdminUser(auth.currentUser),
+  );
   const [checkingSavedSub, setCheckingSavedSub] = useState(false);
   const [enteringAnotherCode, setEnteringAnotherCode] = useState(false);
   const lastAutoTriedRef = useRef<string>('');
@@ -108,6 +114,11 @@ export function ActivationGateModal({
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((u) => {
       setFirebaseUser(u);
+      if (u) {
+        void checkIsFirebaseAdmin(u).then(setCheckedUserIsAdmin);
+      } else {
+        setCheckedUserIsAdmin(false);
+      }
     });
     return unsub;
   }, []);
@@ -317,6 +328,20 @@ export function ActivationGateModal({
                   <span>{isAr ? 'خروج / تبديل' : 'Sign Out'}</span>
                 </button>
               </div>
+
+              {(isAdmin || checkedUserIsAdmin) && onOpenDashboard && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenDashboard();
+                  }}
+                  className="w-full h-11 rounded-xl bg-amber-500/18 hover:bg-amber-500/28 border border-amber-400/45 text-amber-200 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                >
+                  <ShieldCheck className="w-4 h-4 text-amber-300" />
+                  <span>{isAr ? 'فتح لوحة التحكم وإدارة الأكواد والحسابات' : 'Open Admin Control Panel'}</span>
+                </button>
+              )}
 
               {checkingSavedSub && (
                 <div className="flex items-center justify-center gap-2 text-xs text-[#5EEAD4]">
@@ -553,11 +578,9 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   const [showLegacyPasscode, setShowLegacyPasscode] = useState(false);
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false);
-  const [verifyBusy, setVerifyBusy] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
-  const isFirebaseVerifiedAdmin =
-    (isFirebaseAdminUser(adminUser) && Boolean(adminUser?.emailVerified)) || isDelegatedAdmin;
+  const isFirebaseVerifiedAdmin = isFirebaseAdminUser(adminUser) || isDelegatedAdmin;
   const unsyncedCodes = useMemo(
     () => codes.filter((c) => c.syncedToFirestore === false),
     [codes],
@@ -1026,100 +1049,48 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
             <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
             <div className="space-y-0.5">
               <p className="font-bold">
-                {adminUser && isFirebaseAdminUser(adminUser) && !adminUser.emailVerified
-                  ? isAr
-                    ? 'بريد الإدارة بانتظار التأكيد لحفظ الأكواد في Firebase'
-                    : 'Verify admin email to save codes to Firebase'
-                  : isAr
-                    ? 'الأكواد الحالية تُحفظ محلياً فقط — سجّل دخول Firebase الإدارة للمزامنة السحابية'
-                    : 'Codes save locally only — sign in with Firebase Admin to sync to cloud'}
+                {isAr
+                  ? 'الأكواد الحالية تُحفظ محلياً فقط — سجّل دخول Firebase الإدارة للمزامنة السحابية'
+                  : 'Codes save locally only — sign in with Firebase Admin to sync to cloud'}
               </p>
               <p className="text-[11px] text-amber-200/80">
                 {isAr
-                  ? 'لكي يستطيع العميل تسجيل الدخول وتفعيل الكود من أي جهاز، يجب حفظ الكود في قاعدة البيانات بحساب الإدارة المؤكّد.'
-                  : 'Customers can redeem codes from any device once synced with your verified admin account.'}
+                  ? 'لكي يستطيع العميل تسجيل الدخول وتفعيل الكود من أي جهاز، يجب حفظ الكود في قاعدة البيانات بحساب الإدارة.'
+                  : 'Customers can redeem codes from any device once synced with your admin account.'}
               </p>
             </div>
           </div>
 
-          {adminUser && isFirebaseAdminUser(adminUser) && !adminUser.emailVerified ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={verifyBusy}
-                onClick={async () => {
-                  setVerifyBusy(true);
-                  try {
-                    await resendFirebaseVerification(adminUser);
-                    onNotify(
-                      'success',
-                      isAr ? 'تم إرسال رابط التأكيد إلى بريد الإدارة' : 'Verification link sent',
-                    );
-                  } catch (err) {
-                    onNotify('error', err instanceof Error ? err.message : 'تعذر إرسال الرابط');
-                  } finally {
-                    setVerifyBusy(false);
-                  }
-                }}
-                className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
-              >
-                {isAr ? 'إرسال رابط التأكيد' : 'Send Verification Link'}
-              </button>
-              <button
-                type="button"
-                disabled={verifyBusy}
-                onClick={async () => {
-                  setVerifyBusy(true);
-                  try {
-                    const updated = await refreshFirebaseUser(adminUser);
-                    setAdminUser(updated);
-                    if (updated.emailVerified) {
-                      onNotify('success', isAr ? 'تم تأكيد البريد! جاري مزامنة الأكواد...' : 'Verified!');
-                      await hydrate();
-                    } else {
-                      onNotify('info', isAr ? 'لم يتم تأكيد البريد بعد، اضغط الرابط المرسل لبريدك' : 'Not verified yet');
-                    }
-                  } finally {
-                    setVerifyBusy(false);
-                  }
-                }}
-                className="h-8 px-3 rounded-lg accent-gradient-bg text-[#04120F] text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
-              >
-                {isAr ? 'تم التأكيد — تحديث الآن' : 'Refresh Status'}
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => setCloudAuthOpen((v) => !v)}
-                className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#04120F] text-[11px] font-extrabold cursor-pointer"
-              >
-                {cloudAuthOpen
-                  ? isAr
-                    ? 'إخفاء نموذج الدخول'
-                    : 'Hide Login'
-                  : isAr
-                    ? 'ربط حساب الإدارة السحابي (hhghjfhjdgkxzz@gmail.com)'
-                    : 'Connect Firebase Admin'}
-              </button>
-              {cloudAuthOpen && (
-                <div className="rounded-xl bg-[#05080F] border border-white/[0.1] p-3.5">
-                  <AuthFormView
-                    mode="admin"
-                    lang={lang}
-                    currentUser={adminUser}
-                    onSuccess={async (user) => {
-                      setCloudAuthOpen(false);
-                      if (user) setAdminUser(user);
-                      await hydrate();
-                    }}
-                    onNotify={onNotify}
-                  />
-                </div>
-              )}
-            </div>
-          )}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => setCloudAuthOpen((v) => !v)}
+              className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#04120F] text-[11px] font-extrabold cursor-pointer"
+            >
+              {cloudAuthOpen
+                ? isAr
+                  ? 'إخفاء نموذج الدخول'
+                  : 'Hide Login'
+                : isAr
+                  ? `ربط حساب الإدارة السحابي (${ADMIN_EMAIL})`
+                  : `Connect Firebase Admin (${ADMIN_EMAIL})`}
+            </button>
+            {cloudAuthOpen && (
+              <div className="rounded-xl bg-[#05080F] border border-white/[0.1] p-3.5">
+                <AuthFormView
+                  mode="admin"
+                  lang={lang}
+                  currentUser={adminUser}
+                  onSuccess={async (user) => {
+                    setCloudAuthOpen(false);
+                    if (user) setAdminUser(user);
+                    await hydrate();
+                  }}
+                  onNotify={onNotify}
+                />
+              </div>
+            )}
+          </div>
         </div>
       )}
 

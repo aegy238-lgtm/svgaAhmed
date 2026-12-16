@@ -1,4 +1,5 @@
 import type {User} from 'firebase/auth';
+import {ADMIN_EMAIL} from '../firebase';
 import {
   deleteActivationCodeFromFirestore,
   fetchActivationCodeFromFirestore,
@@ -55,11 +56,14 @@ function formatFirestoreSyncError(err: unknown): string {
     if (!parsed.authInfo?.userId) {
       return 'لم يتم تسجيل الدخول بحساب Firebase الخاص بالإدارة لحفظ الكود سحابياً';
     }
-    if (parsed.authInfo?.emailVerified === false) {
-      return 'يجب تأكيد بريد حساب الإدارة (hhghjfhjdgkxzz@gmail.com) لحفظ الأكواد في قاعدة البيانات';
+    if (
+      parsed.authInfo?.emailVerified === false &&
+      parsed.authInfo?.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+    ) {
+      return 'يجب تأكيد بريد حساب الإدارة لحفظ الأكواد في قاعدة البيانات';
     }
     if (msg.includes('permission') || msg.includes('insufficient')) {
-      return 'صلاحيات Firestore رفضت الكتابة — تأكد من تسجيل الدخول بحساب الإدارة المؤكّد ونشر قواعد الأمان';
+      return `صلاحيات Firestore رفضت الكتابة — تأكد من تسجيل الدخول بحساب الإدارة (${ADMIN_EMAIL}) ونشر قواعد الأمان`;
     }
     return parsed.error || raw;
   } catch {

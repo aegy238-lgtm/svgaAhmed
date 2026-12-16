@@ -22,8 +22,6 @@ import {
   checkIsFirebaseAdmin,
   isFirebaseAdminUser,
   onFirebaseAuthStateChanged,
-  refreshFirebaseUser,
-  resendFirebaseVerification,
 } from '../../firebase';
 import {
   deleteUserAccountFromFirestore,
@@ -89,7 +87,6 @@ export function UsersAdminsPanel({lang, onNotify}: UsersAdminsPanelProps) {
   const [manualUid, setManualUid] = useState('');
   const [manualName, setManualName] = useState('');
   const [addingManual, setAddingManual] = useState(false);
-  const [verifyBusy, setVerifyBusy] = useState(false);
 
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((u) => {
@@ -108,15 +105,6 @@ export function UsersAdminsPanel({lang, onNotify}: UsersAdminsPanelProps) {
     if (!ok || !current) {
       setUsers([]);
       setAdmins([]);
-      return;
-    }
-
-    if (isFirebaseAdminUser(current) && !current.emailVerified) {
-      setLoadError(
-        isAr
-          ? 'يرجى تأكيد بريد الإدارة الرئيسي للوصول إلى قوائم الحسابات والأدمن في Firebase'
-          : 'Please verify owner email to list users and admins in Firestore',
-      );
       return;
     }
 
@@ -366,64 +354,6 @@ export function UsersAdminsPanel({lang, onNotify}: UsersAdminsPanelProps) {
 
   return (
     <div className="space-y-4">
-      {/* Verification Warning for Super Admin if email isn't verified yet */}
-      {isFirebaseAdminUser(firebaseUser) && !firebaseUser.emailVerified && (
-        <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-4 py-3 space-y-2.5">
-          <div className="flex items-start gap-2 text-xs text-amber-200">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">
-                {isAr
-                  ? 'يرجى تأكيد بريد الإدارة للتحكم الكامل في الحسابات وتعيين الأدمن'
-                  : 'Verify owner email for full user & admin management'}
-              </p>
-              <p className="text-[11px] text-amber-200/80 mt-0.5">
-                {isAr
-                  ? `افتح رابط التأكيد المرسل إلى ${firebaseUser.email} ثم اضغط تحديث.`
-                  : `Confirm the verification email sent to ${firebaseUser.email} then click Refresh.`}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={verifyBusy}
-              onClick={async () => {
-                setVerifyBusy(true);
-                try {
-                  await resendFirebaseVerification(firebaseUser);
-                  onNotify('success', isAr ? 'تم إرسال رابط التأكيد' : 'Verification email sent');
-                } catch (err) {
-                  onNotify('error', err instanceof Error ? err.message : 'Error');
-                } finally {
-                  setVerifyBusy(false);
-                }
-              }}
-              className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-semibold text-white cursor-pointer"
-            >
-              {isAr ? 'إرسال رابط التأكيد' : 'Send Link'}
-            </button>
-            <button
-              type="button"
-              disabled={verifyBusy}
-              onClick={async () => {
-                setVerifyBusy(true);
-                try {
-                  const updated = await refreshFirebaseUser(firebaseUser);
-                  setFirebaseUser(updated);
-                  await loadData();
-                } finally {
-                  setVerifyBusy(false);
-                }
-              }}
-              className="h-8 px-3 rounded-lg accent-gradient-bg text-[#04120F] text-[11px] font-extrabold cursor-pointer"
-            >
-              {isAr ? 'تم التأكيد — تحديث' : 'Verified — Refresh'}
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Summary & Toolbar */}
       <div className="rounded-2xl bg-[#0A101B] border border-white/[0.08] p-4 space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-3">
