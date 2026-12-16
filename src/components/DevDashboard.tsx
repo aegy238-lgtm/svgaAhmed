@@ -10,6 +10,7 @@ import {
   Folder,
   FolderPlus,
   Globe,
+  KeyRound,
   Link2,
   Loader2,
   Lock,
@@ -35,6 +36,7 @@ import type {
 } from '../types/gift';
 import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
+import {AdminCodesPanel} from './studio/ActivationModals';
 
 interface DevDashboardProps {
   lang: AppLanguage;
@@ -42,7 +44,7 @@ interface DevDashboardProps {
   categories: Category[];
   manifest: MergedGiftEntry[];
   folders: ResourceFolderLink[];
-  initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest';
+  initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes';
   cdnBaseUrl?: string;
   stats?: LibraryData['stats'];
   mergingIds: Set<string>;
@@ -128,7 +130,7 @@ export function DevDashboard({
   const [atomicConfirmChecked, setAtomicConfirmChecked] = useState(false);
   const [isAtomicDeleting, setIsAtomicDeleting] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'gifts' | 'categories' | 'links' | 'folders' | 'manifest'
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes'
   >(initialTab);
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
   const [editingCoverTimes, setEditingCoverTimes] = useState<Record<string, string>>({});
@@ -801,6 +803,18 @@ export function DevDashboard({
             <span>
               {isAr ? `ملف الكود JSON (${manifest.length})` : `Code Manifest (${manifest.length})`}
             </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('codes')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'codes'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{isAr ? 'أكواد التفعيل' : 'Activation Codes'}</span>
           </button>
         </div>
 
@@ -1725,6 +1739,11 @@ export function DevDashboard({
         </div>
         );
       })()}
+
+      {/* TAB 5: STUDIO ACTIVATION CODES */}
+      {activeTab === 'codes' && (
+        <AdminCodesPanel lang={lang} isDevMode onNotify={onNotify} />
+      )}
 
       {/* Atomic Delete Confirmation Modal */}
       {atomicModalOpen && (

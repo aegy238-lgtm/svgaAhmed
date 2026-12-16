@@ -4,6 +4,7 @@ import express from 'express';
 import fs from 'fs';
 import http from 'http';
 import multer from 'multer';
+import os from 'os';
 import path from 'path';
 import {Readable} from 'stream';
 import {fileURLToPath} from 'url';
@@ -11,11 +12,17 @@ import {createServer as createViteServer} from 'vite';
 import zlib from 'zlib';
 import {optimizeMp4WithQualityGuard, probeMp4} from './server/videoOptimizer.ts';
 import {
+  convertStudioEffect,
+  probeMediaFile,
+  type StudioTargetFormat,
+} from './server/studioConverter.ts';
+import {
   areEmbeddedShardsInSync,
   getGiftShardsSummary,
   parseShardedEmbeddedGiftsFromDisk,
   writeShardedGiftManifestFiles,
 } from './server/giftShards.ts';
+import {ActivationStore} from './server/activationStore.ts';
 import {DEFAULT_CATEGORIES_BASE as DEFAULT_CATEGORIES} from './src/data/defaultCategories.ts';
 import type {
   Category,
@@ -1060,8 +1067,142 @@ async function startServer() {
   }
 
   const app = express();
+  app.set('trust proxy', 1);
   const httpServer = http.createServer(app);
   app.use(express.json({limit: '10mb'}));
+
+  const activationStore = new ActivationStore(STORAGE_DIR);
+  const LICENSE_COOKIE_NAME = 'ahmed_studio_license';
+
+  function parseCookies(req: express.Request): Record<string, string> {
+    const raw = req.headers.cookie;
+    if (!raw) return {};
+    const out: Record<string, string> = {};
+    for (const part of raw.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx === -1) continue;
+      const k = part.slice(0, idx).trim();
+      const v = part.slice(idx + 1).trim();
+      if (!k) continue;
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function isHttpsRequest(req: express.Request): boolean {
+    if (req.secure) return true;
+    const proto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
+    return proto.includes('https');
+  }
+
+  function setLicenseCookie(res: express.Response, req: express.Request, token: string) {
+    const isHttps = isHttpsRequest(req);
+    const attrs = [
+      `${LICENSE_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      'Path=/',
+      'Max-Age=315360000',
+      'HttpOnly',
+      isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    ];
+    if (isHttps) {
+      attrs.push('Secure', 'Partitioned');
+    }
+    res.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  function clearLicenseCookie(res: express.Response, req: express.Request) {
+    const isHttps = isHttpsRequest(req);
+    const attrs = [
+      `${LICENSE_COOKIE_NAME}=`,
+      'Path=/',
+      'Max-Age=0',
+      'HttpOnly',
+      isHttps ? 'SameSite=None' : 'SameSite=Lax',
+    ];
+    if (isHttps) {
+      attrs.push('Secure', 'Partitioned');
+    }
+    res.setHeader('Set-Cookie', attrs.join('; '));
+  }
+
+  function verifySameOriginMutation(req: express.Request): boolean {
+    if (req.headers['x-requested-with']) return true;
+    const host = String(req.headers['x-forwarded-host'] || req.headers.host || '').toLowerCase();
+    const origin = String(req.headers.origin || '').toLowerCase();
+    if (!origin) return true;
+    try {
+      const parsed = new URL(origin);
+      return parsed.host.toLowerCase() === host;
+    } catch {
+      return false;
+    }
+  }
+
+  function extractBearerToken(req: express.Request): string | null {
+    const auth = String(req.headers.authorization || '').trim();
+    if (auth.toLowerCase().startsWith('bearer ')) {
+      return auth.slice(7).trim();
+    }
+    return null;
+  }
+
+  function resolveStudioLicenseFromReq(req: express.Request) {
+    const bearer = extractBearerToken(req);
+    if (bearer) {
+      const parsed = activationStore.verifyLicenseToken(bearer);
+      if (parsed) return {token: bearer, payload: parsed};
+    }
+    const cookies = parseCookies(req);
+    const cookieToken = cookies[LICENSE_COOKIE_NAME];
+    if (cookieToken) {
+      const parsed = activationStore.verifyLicenseToken(cookieToken);
+      if (parsed) return {token: cookieToken, payload: parsed};
+    }
+    return null;
+  }
+
+  function requireStudioLicense(
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const lic = resolveStudioLicenseFromReq(req);
+    if (!lic) {
+      res.status(403).json({
+        error: 'يتطلب تحويل وتصدير الملفات تفعيل الحساب بكود تفعيل صالح',
+        codeRequired: true,
+      });
+      return;
+    }
+    next();
+  }
+
+  function requireStudioAdmin(
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) {
+    const bearer = extractBearerToken(req);
+    if (!activationStore.verifyAdminToken(bearer)) {
+      res.status(401).json({error: 'يرجى تسجيل الدخول لإدارة أكواد التفعيل'});
+      return;
+    }
+    next();
+  }
+
+  function maskCode(code: string): string {
+    const parts = code.split('-');
+    if (parts.length < 4) return 'AE-****';
+    return `${parts[0]}-${parts[1]}-****-${parts[parts.length - 1]}`;
+  }
 
   const staticCoverOpts = {
     maxAge: '365d',
@@ -1702,6 +1843,552 @@ async function startServer() {
       }
     }
   });
+
+  function isPublicRemoteHttpUrl(rawUrl: string): boolean {
+    try {
+      const parsed = new URL(rawUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+      const host = parsed.hostname.toLowerCase();
+      if (
+        !host ||
+        host === 'localhost' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host === '[::1]'
+      ) {
+        return false;
+      }
+      const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+      if (ipv4) {
+        const a = Number(ipv4[1]);
+        const b = Number(ipv4[2]);
+        if (
+          a === 10 ||
+          a === 127 ||
+          a === 0 ||
+          (a === 169 && b === 254) ||
+          (a === 172 && b >= 16 && b <= 31) ||
+          (a === 192 && b === 168) ||
+          (a === 100 && b >= 64 && b <= 127)
+        ) {
+          return false;
+        }
+      }
+      if (host.includes(':')) {
+        const clean = host.replace(/^\[|\]$/g, '');
+        if (clean.startsWith('fe80') || clean.startsWith('fc') || clean.startsWith('fd')) {
+          return false;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Same-origin CORS proxy for remote effect URLs pasted into the Effects Studio
+  app.all('/api/proxy-effect', async (req, res) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).json({error: 'Method not allowed'});
+      return;
+    }
+    const target = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!target || !isPublicRemoteHttpUrl(target)) {
+      res.status(400).json({error: 'رابط الملف غير صالح أو غير مسموح به'});
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30000);
+    req.on('close', () => {
+      if (!res.writableEnded) controller.abort();
+    });
+
+    try {
+      const upstreamHeaders: Record<string, string> = {'User-Agent': 'Mozilla/5.0'};
+      if (typeof req.headers.range === 'string') {
+        upstreamHeaders.Range = req.headers.range;
+      }
+      const upstream = await fetch(target, {
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        headers: upstreamHeaders,
+        signal: controller.signal,
+      });
+
+      if (!upstream.ok && upstream.status !== 206) {
+        clearTimeout(timer);
+        if (!res.headersSent) {
+          res.status(502).json({error: `تعذر جلب الملف من الرابط (${upstream.status})`});
+        }
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'application/octet-stream';
+      const contentRange = upstream.headers.get('content-range');
+      const contentLength = upstream.headers.get('content-length');
+
+      res.status(upstream.status === 206 ? 206 : 200);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.setHeader('Access-Control-Allow-Origin', '*');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (contentRange) res.setHeader('Content-Range', contentRange);
+      if (contentLength) res.setHeader('Content-Length', contentLength);
+
+      if (req.method === 'HEAD' || !upstream.body) {
+        clearTimeout(timer);
+        res.end();
+        return;
+      }
+
+      const nodeStream = Readable.fromWeb(
+        upstream.body as unknown as import('stream/web').ReadableStream,
+      );
+      nodeStream.on('error', () => {
+        clearTimeout(timer);
+        if (!res.headersSent) res.status(502).end();
+        else res.end();
+      });
+      nodeStream.on('end', () => clearTimeout(timer));
+      nodeStream.pipe(res);
+    } catch {
+      clearTimeout(timer);
+      if (!res.headersSent) {
+        res.status(502).json({error: 'تعذر الاتصال بمصدر الملف الخارجي'});
+      }
+    }
+  });
+
+  const STUDIO_WORK_TMP = path.join(os.tmpdir(), 'ahmed-effects-studio');
+  const studioUpload = multer({
+    storage: multer.diskStorage({
+      destination: (_req, _file, cb) => {
+        fs.mkdirSync(STUDIO_WORK_TMP, {recursive: true});
+        cb(null, STUDIO_WORK_TMP);
+      },
+    }),
+    limits: {
+      fileSize: 200 * 1024 * 1024,
+      files: 1850,
+    },
+  });
+
+  async function resolveStudioUrlToLocalFile(
+    rawUrl: string,
+    destPath: string,
+  ): Promise<boolean> {
+    // Handle relative library paths like /gifts/GIFT_000001.mp4 or /api/stream/GIFT_000001
+    const giftMatch = rawUrl.match(/^\/(?:gifts|api\/stream)\/(GIFT_\d{6,})(?:\.mp4)?$/);
+    if (giftMatch) {
+      const id = giftMatch[1];
+      const local = findValidGiftVideo(id);
+      if (local) {
+        fs.copyFileSync(local, destPath);
+        return true;
+      }
+      const ext = resolveGiftExternalStreamUrl(id);
+      if (ext && isPublicRemoteHttpUrl(ext)) {
+        rawUrl = ext;
+      } else {
+        return false;
+      }
+    }
+
+    if (!isPublicRemoteHttpUrl(rawUrl)) {
+      return false;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 35000);
+    try {
+      const upstream = await fetch(rawUrl, {
+        headers: {'User-Agent': 'Mozilla/5.0'},
+        signal: controller.signal,
+      });
+      if (!upstream.ok) return false;
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      fs.writeFileSync(destPath, buf);
+      return true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Probe audio/video streams inside any uploaded or remote effect file
+  app.post('/api/studio/probe', studioUpload.single('file'), async (req, res) => {
+    const tempFiles: string[] = [];
+    try {
+      let targetPath = req.file?.path;
+      if (targetPath) tempFiles.push(targetPath);
+
+      const url = typeof req.body?.url === 'string' ? req.body.url.trim() : '';
+      if (!targetPath && url) {
+        fs.mkdirSync(STUDIO_WORK_TMP, {recursive: true});
+        const ext = path.extname(url.split(/[?#]/)[0] || '') || '.bin';
+        const dlPath = path.join(STUDIO_WORK_TMP, `probe-${Date.now()}-${Math.random().toString(36).slice(2, 7)}${ext}`);
+        const ok = await resolveStudioUrlToLocalFile(url, dlPath);
+        if (!ok) {
+          res.status(400).json({error: 'تعذر جلب الملف للفحص'});
+          return;
+        }
+        targetPath = dlPath;
+        tempFiles.push(dlPath);
+      }
+
+      if (!targetPath) {
+        res.status(400).json({error: 'يرجى إرسال ملف أو رابط للفحص'});
+        return;
+      }
+
+      const info = await probeMediaFile(targetPath);
+      res.json(info);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'تعذر فحص مسارات الصوت والفيديو',
+      });
+    } finally {
+      for (const fp of tempFiles) {
+        safeUnlink(fp);
+      }
+    }
+  });
+
+  // Inflate SVGA 2.0 zlib stream for browser SVGA parts editor fallback
+  app.post(
+    '/api/studio/svga/inflate',
+    express.raw({type: '*/*', limit: '60mb'}),
+    (req, res) => {
+      try {
+        const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (raw.length === 0) {
+          res.status(400).json({error: 'ملف SVGA فارغ'});
+          return;
+        }
+        const inflated = zlib.inflateSync(raw);
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Length', String(inflated.length));
+        res.send(inflated);
+      } catch {
+        res.status(400).json({error: 'تعذر فك ضغط بيانات SVGA'});
+      }
+    },
+  );
+
+  // Studio Activation Status (free preview for everyone; permanent unlock on valid code)
+  app.get('/api/studio/activation/status', (req, res) => {
+    const resolved = resolveStudioLicenseFromReq(req);
+    const whatsappPhone = activationStore.getWhatsappPhone();
+    if (!resolved) {
+      res.json({activated: false, whatsappPhone});
+      return;
+    }
+    res.json({
+      activated: true,
+      permanent: resolved.payload.permanent,
+      plan: resolved.payload.plan,
+      expiresAt: resolved.payload.exp ? new Date(resolved.payload.exp).toISOString() : null,
+      codeMask: maskCode(resolved.payload.code),
+      licenseToken: resolved.token,
+      whatsappPhone,
+    });
+  });
+
+  app.post('/api/studio/activation/redeem', (req, res) => {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
+    const existing = resolveStudioLicenseFromReq(req)?.token ?? null;
+    const result = activationStore.redeemCode(rawCode, existing);
+    if (!result.ok || !result.licenseToken || !result.payload) {
+      res.status(400).json({error: result.error || 'كود التفعيل غير صالح'});
+      return;
+    }
+    setLicenseCookie(res, req, result.licenseToken);
+    res.json({
+      activated: true,
+      permanent: result.payload.permanent,
+      plan: result.payload.plan,
+      expiresAt: result.payload.exp ? new Date(result.payload.exp).toISOString() : null,
+      codeMask: maskCode(result.payload.code),
+      licenseToken: result.licenseToken,
+    });
+  });
+
+  app.post('/api/studio/activation/authorize-export', requireStudioLicense, (_req, res) => {
+    res.json({authorized: true});
+  });
+
+  app.post('/api/studio/activation/reset-local', (req, res) => {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    clearLicenseCookie(res, req);
+    res.json({activated: false});
+  });
+
+  // Studio Admin Activation Codes Management
+  app.get('/api/studio/admin/status', (req, res) => {
+    const bearer = extractBearerToken(req);
+    res.json({
+      hasPasscode: activationStore.hasAdminPasscodeConfigured(),
+      isEnvPasscode: activationStore.isUsingEnvPasscode(),
+      isDevEnv: isDevEnvironment(req),
+      authenticated: activationStore.verifyAdminToken(bearer),
+      whatsappPhone: activationStore.getWhatsappPhone(),
+    });
+  });
+
+  app.post('/api/studio/admin/dev-session', requireDevMode, (_req, res) => {
+    const adminToken = activationStore.issueAdminToken();
+    res.json({
+      adminToken,
+      hasPasscode: activationStore.hasAdminPasscodeConfigured(),
+      isEnvPasscode: activationStore.isUsingEnvPasscode(),
+    });
+  });
+
+  app.post('/api/studio/admin/bootstrap', (req, res) => {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const result = activationStore.bootstrapAdminPasscode(passcode);
+    if (!result.ok) {
+      res.status(400).json({error: result.error});
+      return;
+    }
+    const adminToken = activationStore.issueAdminToken();
+    res.json({adminToken, message: 'تم تعيين كلمة مرور إدارة الأكواد بنجاح'});
+  });
+
+  app.post('/api/studio/admin/login', (req, res) => {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    if (!activationStore.verifyAdminPasscode(passcode)) {
+      res.status(401).json({error: 'كلمة مرور الإدارة غير صحيحة'});
+      return;
+    }
+    const adminToken = activationStore.issueAdminToken();
+    res.json({adminToken});
+  });
+
+  app.post('/api/studio/admin/passcode', requireStudioAdmin, (req, res) => {
+    if (activationStore.isUsingEnvPasscode()) {
+      res.status(400).json({error: 'كلمة المرور مُعيّنة عبر متغير البيئة STUDIO_ADMIN_PASSCODE'});
+      return;
+    }
+    const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode : '';
+    const result = activationStore.updateAdminPasscode(passcode);
+    if (!result.ok) {
+      res.status(400).json({error: result.error});
+      return;
+    }
+    res.json({message: 'تم تحديث كلمة مرور إدارة الأكواد'});
+  });
+
+  app.post('/api/studio/admin/whatsapp', requireStudioAdmin, (req, res) => {
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone : '';
+    const result = activationStore.setWhatsappPhone(phone);
+    if (!result.ok || !result.phone) {
+      res.status(400).json({error: result.error || 'تعذر حفظ رقم الواتساب'});
+      return;
+    }
+    res.json({whatsappPhone: result.phone, message: 'تم تحديث رقم الواتساب المرتبط بالمنصة'});
+  });
+
+  app.get('/api/studio/admin/codes', requireStudioAdmin, (_req, res) => {
+    res.json({codes: activationStore.listCodes()});
+  });
+
+  app.post('/api/studio/admin/codes', requireStudioAdmin, (req, res) => {
+    const plan = req.body?.plan === 'monthly' ? 'monthly' : 'permanent';
+    const note = typeof req.body?.note === 'string' ? req.body.note : undefined;
+    const maxUses = typeof req.body?.maxUses === 'number' ? req.body.maxUses : 1;
+    const record = activationStore.createCode({plan, note, maxUses});
+    res.status(201).json({
+      message: 'تم إنشاء كود التفعيل بنجاح',
+      record,
+    });
+  });
+
+  app.patch('/api/studio/admin/codes/:id', requireStudioAdmin, (req, res) => {
+    const {id} = req.params;
+    const revoked = Boolean(req.body?.revoked);
+    const ok = revoked ? activationStore.revokeCode(id) : activationStore.restoreCode(id);
+    if (!ok) {
+      res.status(404).json({error: 'الكود غير موجود'});
+      return;
+    }
+    res.json({message: revoked ? 'تم تعطيل الكود' : 'تم إعادة تفعيل الكود'});
+  });
+
+  app.delete('/api/studio/admin/codes/:id', requireStudioAdmin, (req, res) => {
+    const {id} = req.params;
+    const ok = activationStore.deleteCode(id);
+    if (!ok) {
+      res.status(404).json({error: 'الكود غير موجود'});
+      return;
+    }
+    res.json({message: 'تم حذف الكود'});
+  });
+
+  // Convert effect format (MP4, MOV, VAP, YYEVA, Dual Channel, GIF, WebP, APNG, SVGA) — gated by valid activation license
+  app.post(
+    '/api/studio/convert',
+    requireStudioLicense,
+    studioUpload.fields([
+      {name: 'sourceFile', maxCount: 1},
+      {name: 'audioFile', maxCount: 1},
+      {name: 'frames', maxCount: 1800},
+    ]),
+    async (req, res) => {
+      if (!HAS_FFMPEG) {
+        res.status(503).json({error: 'محرك التحويل FFmpeg غير متوفر على الخادم'});
+        return;
+      }
+
+      const workDir = path.join(
+        STUDIO_WORK_TMP,
+        `job-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      );
+      fs.mkdirSync(workDir, {recursive: true});
+
+      const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
+      const uploadedToClean: string[] = [];
+      for (const arr of Object.values(files)) {
+        for (const f of arr) uploadedToClean.push(f.path);
+      }
+
+      try {
+        const sourceFormat = String(req.body?.sourceFormat || 'mp4').trim();
+        const targetFormat = String(req.body?.targetFormat || 'mp4').trim() as StudioTargetFormat;
+        const allowedTargets = new Set<StudioTargetFormat>([
+          'mp4',
+          'mov',
+          'vap',
+          'yyeva',
+          'dual-channel',
+          'svga',
+          'gif',
+          'webp',
+          'apng',
+        ]);
+        if (!allowedTargets.has(targetFormat)) {
+          res.status(400).json({error: 'صيغة التحويل المستهدفة غير صالحة'});
+          return;
+        }
+
+        const audioModeRaw = String(req.body?.audioMode || 'keep').trim();
+        const audioMode =
+          audioModeRaw === 'replace' || audioModeRaw === 'mute' ? audioModeRaw : 'keep';
+        const fps = Number(req.body?.fps || 24);
+        const preserveOriginalTiming =
+          String(req.body?.preserveOriginalTiming ?? 'true') !== 'false';
+        const compressionRaw = String(req.body?.compressionLevel || 'balanced').trim();
+        const compressionLevel = (
+          ['high', 'balanced', 'compact', 'ultra'].includes(compressionRaw)
+            ? compressionRaw
+            : 'balanced'
+        ) as 'high' | 'balanced' | 'compact' | 'ultra';
+        const scalePercentRaw = Number(req.body?.scalePercent || 100);
+        const scalePercent = Number.isFinite(scalePercentRaw)
+          ? Math.max(25, Math.min(100, scalePercentRaw))
+          : 100;
+        const dualLayoutRaw = String(req.body?.dualLayout || 'rgb-left').trim();
+        const dualLayout = (
+          ['auto', 'rgb-left', 'alpha-left', 'rgb-top', 'alpha-top'].includes(dualLayoutRaw)
+            ? dualLayoutRaw
+            : 'rgb-left'
+        ) as 'auto' | 'rgb-left' | 'alpha-left' | 'rgb-top' | 'alpha-top';
+        const movAlpha = String(req.body?.movAlpha || '') === 'true';
+
+        let sourcePath: string | undefined;
+        let framesDir: string | undefined;
+
+        const frameFiles = files.frames ?? [];
+        if (frameFiles.length > 0) {
+          framesDir = path.join(workDir, 'frames');
+          fs.mkdirSync(framesDir, {recursive: true});
+          frameFiles.forEach((f, idx) => {
+            const dest = path.join(framesDir!, `frame_${String(idx + 1).padStart(5, '0')}.png`);
+            fs.renameSync(f.path, dest);
+          });
+        } else if (files.sourceFile?.[0]) {
+          const origExt = path.extname(files.sourceFile[0].originalname || '') || '.bin';
+          sourcePath = path.join(workDir, `source${origExt}`);
+          fs.renameSync(files.sourceFile[0].path, sourcePath);
+        } else if (typeof req.body?.sourceUrl === 'string' && req.body.sourceUrl.trim()) {
+          const rawUrl = req.body.sourceUrl.trim();
+          const ext = path.extname(rawUrl.split(/[?#]/)[0] || '') || '.mp4';
+          sourcePath = path.join(workDir, `remote${ext}`);
+          const ok = await resolveStudioUrlToLocalFile(rawUrl, sourcePath);
+          if (!ok) {
+            res.status(400).json({error: 'تعذر تحميل ملف المصدر من الرابط'});
+            return;
+          }
+        } else {
+          res.status(400).json({error: 'يرجى توفير ملف المصدر أو إطارات التأثير'});
+          return;
+        }
+
+        let audioPath: string | undefined;
+        if (files.audioFile?.[0]) {
+          const aExt = path.extname(files.audioFile[0].originalname || '') || '.mp3';
+          audioPath = path.join(workDir, `audio${aExt}`);
+          fs.renameSync(files.audioFile[0].path, audioPath);
+        }
+
+        const result = await convertStudioEffect({
+          sourcePath,
+          framesDir,
+          sourceFormat,
+          targetFormat,
+          audioPath,
+          audioMode,
+          fps: Number.isFinite(fps) ? fps : 24,
+          preserveOriginalTiming,
+          compressionLevel,
+          scalePercent,
+          dualLayout,
+          movAlpha,
+          outputDir: workDir,
+        });
+
+        const outBytes = fs.readFileSync(result.outputPath);
+        res.setHeader('Content-Type', result.mimeType);
+        res.setHeader('Content-Length', String(outBytes.length));
+        res.setHeader('Content-Disposition', `attachment; filename="${result.fileName}"`);
+        res.setHeader('X-Converted-Filename', result.fileName);
+        res.setHeader('X-Converted-Extension', result.extension);
+        if (result.durationSec !== undefined) {
+          res.setHeader('X-Converted-Duration', String(result.durationSec));
+        }
+        res.send(outBytes);
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'فشلت عملية التحويل',
+        });
+      } finally {
+        for (const p of uploadedToClean) safeUnlink(p);
+        try {
+          fs.rmSync(workDir, {recursive: true, force: true});
+        } catch {
+          // Ignore workspace cleanup errors
+        }
+      }
+    },
+  );
 
   // Public same-origin MP4 attachment download (works on mobile & desktop without cross-origin CORS/tab blocks)
   app.get('/api/gifts/:id/download', async (req, res) => {

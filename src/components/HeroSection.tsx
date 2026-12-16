@@ -1,4 +1,4 @@
-import {Film, Play, Plus} from 'lucide-react';
+import {Film, Layers, Play, Plus} from 'lucide-react';
 import {useState} from 'react';
 import {useResilientVideo} from '../hooks/useResilientVideo';
 import type {AppLanguage, Gift} from '../types/gift';
@@ -15,6 +15,7 @@ interface HeroSectionProps {
   canShowDashboard: boolean;
   onExploreGallery: () => void;
   onSeeVisualPicks: () => void;
+  onOpenEffectsStudio: () => void;
   onOpenGiftPreview: (gift: Gift) => void;
   onOpenUpload: () => void;
 }
@@ -27,6 +28,7 @@ export function HeroSection({
   canShowDashboard,
   onExploreGallery,
   onSeeVisualPicks,
+  onOpenEffectsStudio,
   onOpenGiftPreview,
   onOpenUpload,
 }: HeroSectionProps) {
@@ -91,6 +93,15 @@ export function HeroSection({
                 className="h-9 sm:h-11 px-4 sm:px-6 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#2DD4BF]/40 text-slate-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
               >
                 {isAr ? 'المختارات المميزة' : 'See visual picks'}
+              </button>
+
+              <button
+                type="button"
+                onClick={onOpenEffectsStudio}
+                className="h-9 sm:h-11 px-4 sm:px-5 rounded-xl bg-[#2DD4BF]/12 hover:bg-[#2DD4BF]/22 border border-[#2DD4BF]/40 hover:border-[#5EEAD4]/65 text-[#5EEAD4] text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Layers className="w-4 h-4 shrink-0" />
+                <span>{isAr ? 'عارض الصيغ (11)' : 'Effects Studio'}</span>
               </button>
             </div>
 

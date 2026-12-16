@@ -5,6 +5,7 @@ import {
   FolderDown,
   Gift as GiftIcon,
   Globe,
+  Layers,
   LayoutDashboard,
   Menu,
   Plus,
@@ -22,6 +23,9 @@ import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
 import {prewarmEmbeddedCoverShards} from './data/embeddedCovers';
 
+const EffectsStudioPage = lazy(() =>
+  import('./components/EffectsStudioPage').then((m) => ({default: m.EffectsStudioPage})),
+);
 const FoldersMenuModal = lazy(() =>
   import('./components/FoldersMenuModal').then((m) => ({default: m.FoldersMenuModal})),
 );
@@ -73,6 +77,7 @@ import {
   prewarmInitialGiftsInBackground,
   probeStreamProxySupport,
 } from './utils/phoneCache';
+import {redeemStudioActivationCode} from './utils/studioActivationClient';
 import {
   pauseOtherWarmVideos,
   preconnectUrlOrigin,
@@ -98,7 +103,7 @@ export default function App() {
   const isAr = lang === 'ar';
 
   // View State (Dev Dashboard is strictly gated by canShowDashboard)
-  const [activeView, setActiveView] = useState<'showcase' | 'dashboard'>('showcase');
+  const [activeView, setActiveView] = useState<'showcase' | 'dashboard' | 'effects-studio'>('showcase');
   const [simulatePublished, setSimulatePublished] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
@@ -124,8 +129,9 @@ export default function App() {
   const [idSearchOpen, setIdSearchOpen] = useState(false);
   const [foldersModalOpen, setFoldersModalOpen] = useState(false);
   const [dashboardTab, setDashboardTab] = useState<
-    'gifts' | 'categories' | 'links' | 'folders' | 'manifest'
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes'
   >('gifts');
+  const [studioLicenseVersion, setStudioLicenseVersion] = useState(0);
 
   // Phone Lightbox Carousel State
   const [lightboxList, setLightboxList] = useState<Gift[]>([]);
@@ -285,6 +291,44 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
     };
   }, [refreshLibrary]);
+
+  // Auto-redeem ?code= or ?activate= URL query link cleanly
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const codeParam = (params.get('code') || params.get('activate') || '').trim().toUpperCase();
+    if (!codeParam) return;
+
+    params.delete('code');
+    params.delete('activate');
+    const remaining = params.toString();
+    const cleanUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    setActiveView('effects-studio');
+    void redeemStudioActivationCode(codeParam)
+      .then((res) => {
+        setStudioLicenseVersion((v) => v + 1);
+        notify(
+          'success',
+          isAr ? 'تم تفعيل كود الستوديو تلقائياً!' : 'Studio Activated Automatically!',
+          res.permanent
+            ? isAr
+              ? 'تم تفعيل التحويل والتصدير بشكل دائم على حسابك.'
+              : 'Permanent conversion & export unlocked.'
+            : isAr
+              ? 'تم تفعيل الاشتراك لمدة 30 يوماً.'
+              : '30-day conversion access unlocked.',
+        );
+      })
+      .catch((err) => {
+        notify(
+          'error',
+          isAr ? 'تعذر تفعيل الكود من الرابط' : 'Failed to activate code from link',
+          err instanceof Error ? err.message : undefined,
+        );
+      });
+  }, [isAr, notify]);
 
   useEffect(() => {
     if (!library) return;
@@ -628,9 +672,15 @@ export default function App() {
         : 'All effects'
       : categoryMap.get(selectedCategoryId) || (isAr ? 'كل الهدايا' : 'All effects');
 
+  const openEffectsStudio = useCallback(() => {
+    setActiveView('effects-studio');
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }, []);
+
   return (
     <div className="min-h-screen flex flex-col bg-[#05080F] text-[#F1F5F9] overflow-x-clip">
-      {/* Top Navigation Bar */}
+      {/* Top Navigation Bar (hidden during full-page Effects Studio mode) */}
+      {activeView !== 'effects-studio' && (
       <header className="sticky top-0 z-30 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06]">
         <div className="h-12 sm:h-16 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-6">
           {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
@@ -678,6 +728,14 @@ export default function App() {
               className="hover:text-[#5EEAD4] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isAr ? 'المعرض' : 'Gallery'}
+            </button>
+            <button
+              type="button"
+              onClick={openEffectsStudio}
+              className="inline-flex items-center gap-1.5 text-[#5EEAD4] hover:text-white font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>{isAr ? 'عارض الصيغ' : 'Effects Studio'}</span>
             </button>
 
             {/* DEV-ONLY DASHBOARD NAV LINK — completely absent in published builds */}
@@ -782,12 +840,45 @@ export default function App() {
             >
               {isAr ? 'المعرض' : 'Gallery'}
             </button>
+            <span className="text-slate-700" aria-hidden="true">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={openEffectsStudio}
+              className="text-[#5EEAD4] font-semibold hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {isAr ? 'عارض الصيغ' : 'Effects Studio'}
+            </button>
           </nav>
         )}
       </header>
+      )}
 
       {/* Main Content */}
-      {loading ? (
+      {activeView === 'effects-studio' ? (
+        <main className="flex-1 flex flex-col">
+          <Suspense
+            fallback={
+              <div className="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
+                {isAr ? 'جاري فتح عارض الصيغ...' : 'Loading Effects Studio...'}
+              </div>
+            }
+          >
+            <EffectsStudioPage
+              lang={lang}
+              libraryGifts={gifts}
+              isDevMode={canShowDashboard}
+              licenseVersion={studioLicenseVersion}
+              onBackToShowcase={() => {
+                setActiveView('showcase');
+                window.scrollTo({top: 0});
+              }}
+              onNotify={notify}
+            />
+          </Suspense>
+        </main>
+      ) : loading ? (
         <div className="flex-1 flex items-center justify-center p-10">
           <div className="space-y-4 w-full max-w-5xl">
             <div className="h-64 rounded-2xl bg-[#0A101B] animate-pulse" />
@@ -881,6 +972,7 @@ export default function App() {
               setSelectedCategoryId(id);
               document.getElementById('gallery')?.scrollIntoView({behavior: 'smooth'});
             }}
+            onOpenEffectsStudio={openEffectsStudio}
             isOpenMobile={mobileSidebarOpen}
             onCloseMobile={() => setMobileSidebarOpen(false)}
           />
@@ -896,6 +988,7 @@ export default function App() {
               canShowDashboard={canShowDashboard}
               onExploreGallery={() => scrollToSection('gallery')}
               onSeeVisualPicks={() => scrollToSection('visual-picks')}
+              onOpenEffectsStudio={openEffectsStudio}
               onOpenGiftPreview={(g) => openLightboxForGift(g, gifts)}
               onOpenUpload={() => setUploadOpen(true)}
             />
@@ -1310,6 +1403,7 @@ export default function App() {
       )}
 
       {/* Bottom-Left Floating Stack: Folders Button DIRECTLY ABOVE WhatsApp Button */}
+      {activeView !== 'effects-studio' && (
       <div className="fixed bottom-3 left-3 sm:bottom-5 sm:left-5 z-40 flex flex-col items-start gap-2 sm:gap-3">
         {/* Floating Folders Download & Preview Button (above WhatsApp) */}
         <button
@@ -1360,6 +1454,7 @@ export default function App() {
           </span>
         </a>
       </div>
+      )}
 
       {/* Local Dev-Only Exit Published Preview Helper (NEVER exists in real published builds because isTrueDevEnv is false) */}
       {isTrueDevEnv && simulatePublished && (

@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   MessageSquare,
   Rocket,
+  Sparkles,
   Tag,
   User,
   X,
@@ -21,6 +22,7 @@ interface ShowcaseSidebarProps {
   gifts: Gift[];
   selectedCategoryId: string;
   onSelectCategory: (id: string) => void;
+  onOpenEffectsStudio: () => void;
   isOpenMobile: boolean;
   onCloseMobile: () => void;
 }
@@ -58,6 +60,7 @@ export function ShowcaseSidebar({
   gifts,
   selectedCategoryId,
   onSelectCategory,
+  onOpenEffectsStudio,
   isOpenMobile,
   onCloseMobile,
 }: ShowcaseSidebarProps) {
@@ -69,8 +72,35 @@ export function ShowcaseSidebar({
 
   const content = (
     <div className="flex flex-col h-full bg-[#070B14] border-e border-white/[0.06]">
+      {/* Dedicated Full-Page Effects Format Studio Section Launcher */}
+      <div className="px-3 pt-4 pb-3 border-b border-white/[0.06]">
+        <button
+          type="button"
+          onClick={() => {
+            onCloseMobile();
+            onOpenEffectsStudio();
+          }}
+          className="group w-full text-start p-3 rounded-xl bg-gradient-to-br from-[#2DD4BF]/18 via-[#0D1A29] to-[#09111E] border border-[#2DD4BF]/40 hover:border-[#5EEAD4]/75 shadow-[0_6px_24px_rgba(45,212,191,0.12)] hover:shadow-[0_8px_28px_rgba(45,212,191,0.22)] transition-all cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 text-xs font-bold text-white whitespace-nowrap">
+              <span className="w-6 h-6 rounded-lg accent-gradient-bg text-[#04120F] flex items-center justify-center shrink-0">
+                <Sparkles className="w-3.5 h-3.5 stroke-[2.3]" />
+              </span>
+              <span>{isAr ? 'قسم عرض الصيغ' : 'Effects Studio'}</span>
+            </span>
+            <span className="font-code text-[10px] font-bold text-[#5EEAD4] shrink-0">
+              11
+            </span>
+          </div>
+          <p className="font-code text-[10px] text-slate-400 mt-2 truncate" dir="ltr">
+            PAG · SVGA · Lottie · VAP · YYEVA
+          </p>
+        </button>
+      </div>
+
       {/* Header matching video's CATEGORIES + total count */}
-      <div className="px-5 pt-5 pb-4 flex items-center justify-between">
+      <div className="px-5 pt-4 pb-3 flex items-center justify-between">
         <span className="text-[11px] font-semibold tracking-[0.14em] text-slate-400 uppercase">
           {isAr ? 'التصنيفات' : 'CATEGORIES'}
         </span>
