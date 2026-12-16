@@ -1,0 +1,148 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'hhghjfhjdgkxzz@gmail.com'
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidStudioConfig(data) {
+      return data.keys().hasAll(['whatsappPhone', 'updatedAt']) &&
+        data.keys().hasOnly(['whatsappPhone', 'updatedAt']) &&
+        data.whatsappPhone is string &&
+        data.whatsappPhone.size() >= 8 &&
+        data.whatsappPhone.size() <= 15 &&
+        data.whatsappPhone.matches('^[0-9]{8,15}$') &&
+        data.updatedAt is string &&
+        data.updatedAt.size() <= 64;
+    }
+
+    function isValidActivationCode(data) {
+      return data.keys().hasAll(['id', 'code', 'plan', 'maxUses', 'uses', 'revoked', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'code', 'plan', 'note', 'maxUses', 'uses', 'revoked',
+          'createdAt', 'expiresAt', 'redeemedAt', 'lastUsedAt',
+          'redeemedByUid', 'redeemedByEmail'
+        ]) &&
+        isValidId(data.id) &&
+        data.code is string &&
+        data.code.size() >= 10 &&
+        data.code.size() <= 32 &&
+        data.code.matches('^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$') &&
+        data.plan in ['permanent', 'monthly'] &&
+        (!('note' in data) || data.note == null || (data.note is string && data.note.size() <= 120)) &&
+        data.maxUses is number && data.maxUses >= 1 && data.maxUses <= 500 &&
+        data.uses is number && data.uses >= 0 && data.uses <= data.maxUses &&
+        data.revoked is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 64)) &&
+        (!('redeemedAt' in data) || data.redeemedAt == null || (data.redeemedAt is string && data.redeemedAt.size() <= 64)) &&
+        (!('lastUsedAt' in data) || data.lastUsedAt == null || (data.lastUsedAt is string && data.lastUsedAt.size() <= 64)) &&
+        (!('redeemedByUid' in data) || data.redeemedByUid == null || (data.redeemedByUid is string && data.redeemedByUid.size() <= 128)) &&
+        (!('redeemedByEmail' in data) || data.redeemedByEmail == null || (data.redeemedByEmail is string && data.redeemedByEmail.size() <= 160));
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'activeCode', 'plan',
+          'expiresAt', 'activatedAt', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 100)) &&
+        (!('activeCode' in data) || data.activeCode == null || (data.activeCode is string && data.activeCode.size() <= 32)) &&
+        (!('plan' in data) || data.plan == null || data.plan in ['permanent', 'monthly']) &&
+        (!('expiresAt' in data) || data.expiresAt == null || (data.expiresAt is string && data.expiresAt.size() <= 64)) &&
+        (!('activatedAt' in data) || data.activatedAt == null || (data.activatedAt is string && data.activatedAt.size() <= 64)) &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        data.updatedAt is string && data.updatedAt.size() <= 64;
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Public studio config (linked WhatsApp) — writable only by admin
+    match /studio_config/{configId} {
+      allow get: if isValidId(configId);
+      allow create, update: if isValidId(configId) && isAdmin() && isValidStudioConfig(incoming());
+      allow delete: if isValidId(configId) && isAdmin();
+    }
+
+    // Activation codes: never allow unauthenticated listing; single-code lookup & signed-in redemption allowed
+    match /studio_activation_codes/{codeId} {
+      allow get: if isValidId(codeId);
+      allow list: if isAdmin();
+      allow create: if isValidId(codeId) && isAdmin() && isValidActivationCode(incoming()) && incoming().code == codeId;
+      allow update: if isValidId(codeId) && isValidActivationCode(incoming()) && (
+        isAdmin() ||
+        (
+          isSignedIn() &&
+          !existing().revoked &&
+          existing().uses < existing().maxUses &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'uses', 'redeemedAt', 'lastUsedAt', 'expiresAt', 'redeemedByUid', 'redeemedByEmail'
+          ]) &&
+          incoming().uses == existing().uses + 1 &&
+          incoming().code == existing().code &&
+          incoming().plan == existing().plan &&
+          incoming().maxUses == existing().maxUses &&
+          incoming().revoked == existing().revoked &&
+          (!('redeemedByUid' in incoming()) || incoming().redeemedByUid == null || incoming().redeemedByUid == request.auth.uid)
+        )
+      );
+      allow delete: if isValidId(codeId) && isAdmin();
+    }
+
+    // User accounts (strictly isolated to owner or admin; never listable)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId) && isOwner(userId) && isValidUserAccount(incoming(), userId);
+      allow update: if isValidId(userId) && (isOwner(userId) || isAdmin()) &&
+        isValidUserAccount(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'activeCode', 'plan', 'expiresAt', 'activatedAt', 'updatedAt'
+        ]);
+    }
+
+    // Admin registry (read self only; manage via console)
+    match /admins/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+    }
+  }
+}

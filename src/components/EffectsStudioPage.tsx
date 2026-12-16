@@ -1,3 +1,4 @@
+import type {User} from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,6 +14,8 @@ import {
   Layers,
   Link2,
   Lock,
+  LogIn,
+  LogOut,
   Maximize2,
   Minimize2,
   Moon,
@@ -31,8 +34,10 @@ import {
   Trash2,
   Unlock,
   Upload,
+  User as UserIcon,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   type ChangeEvent,
@@ -43,6 +48,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import {auth, onFirebaseAuthStateChanged, signOutFirebase} from '../firebase';
 import type {AppLanguage, Gift, ToastMessage} from '../types/gift';
 import {
   createBuiltInDemoEffect,
@@ -59,6 +65,7 @@ import {
   authorizeStudioClientExport,
   fetchStudioActivationStatus,
   resetLocalStudioActivation,
+  restoreUserSubscriptionFromFirestore,
   type StudioLicenseState,
 } from '../utils/studioActivationClient';
 import {
@@ -70,6 +77,7 @@ import {
   type StudioConvertResult,
   type StudioFpsMode,
 } from '../utils/studioConverterClient';
+import {AuthFormView} from './auth/AuthFormView';
 import {ActivationGateModal, AdminCodesModal} from './studio/ActivationModals';
 import {
   DualChannelVideoPlayer,
@@ -209,6 +217,8 @@ export function EffectsStudioPage({
   });
   const [activationModalOpen, setActivationModalOpen] = useState(false);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
   const pendingLicenseActionRef = useRef<
     | {type: 'convert'; overrideTarget?: ConvertTargetId}
     | {type: 'export-svga'; bytes: Uint8Array; suggestedName: string}
@@ -297,6 +307,20 @@ export function EffectsStudioPage({
   const [stageError, setStageError] = useState<string | null>(null);
 
   const createdBlobUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    const unsub = onFirebaseAuthStateChanged((user) => {
+      setFirebaseUser(user);
+      if (user) {
+        void restoreUserSubscriptionFromFirestore(user).then((restored) => {
+          if (restored?.activated) {
+            setLicense(restored);
+          }
+        });
+      }
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -1125,6 +1149,35 @@ export function EffectsStudioPage({
               </button>
             )}
 
+            {/* Optional Account Login / Profile Trigger */}
+            <button
+              type="button"
+              onClick={() => setAuthModalOpen(true)}
+              className={`min-h-[40px] min-w-[40px] sm:h-9 sm:px-3 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                firebaseUser
+                  ? 'bg-[#2DD4BF]/12 border-[#2DD4BF]/35 text-[#5EEAD4]'
+                  : 'bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.1] text-slate-200'
+              }`}
+              title={
+                firebaseUser?.email ||
+                (isAr ? 'تسجيل الدخول أو إنشاء حساب (اختياري)' : 'Sign in or create account (optional)')
+              }
+              aria-label={isAr ? 'الحساب' : 'Account'}
+            >
+              {firebaseUser ? (
+                <UserIcon className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+              ) : (
+                <LogIn className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+              )}
+              <span className="hidden md:inline max-w-[110px] truncate">
+                {firebaseUser
+                  ? firebaseUser.displayName || firebaseUser.email?.split('@')[0] || (isAr ? 'حسابي' : 'Account')
+                  : isAr
+                    ? 'دخول'
+                    : 'Sign In'}
+              </span>
+            </button>
+
             {/* Admin Codes Generator Modal Trigger */}
             <button
               type="button"
@@ -1134,7 +1187,7 @@ export function EffectsStudioPage({
               aria-label={isAr ? 'أكواد التفعيل' : 'Admin Codes'}
             >
               <ShieldCheck className="w-4 h-4 text-[#2DD4BF]" />
-              <span className="hidden lg:inline">{isAr ? 'الأكواد' : 'Codes'}</span>
+              <span className="hidden lg:inline">{isAr ? 'أكواد الإدارة' : 'Codes'}</span>
             </button>
 
             {/* Load URL Drawer Trigger */}
@@ -2811,6 +2864,107 @@ export function EffectsStudioPage({
         }}
         onNotify={onNotify}
       />
+
+      {/* Optional Account Login / Profile Modal */}
+      {authModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/80 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setAuthModalOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-md max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#0A101B] border border-[#2DD4BF]/35 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2">
+                <UserIcon className="w-4 h-4 text-[#2DD4BF]" />
+                <h2 className="font-brand text-sm sm:text-base font-bold text-white">
+                  {firebaseUser
+                    ? isAr
+                      ? 'حساب المستخدم'
+                      : 'User Account'
+                    : isAr
+                      ? 'تسجيل الدخول / إنشاء حساب'
+                      : 'Sign In / Create Account'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(false)}
+                className="min-w-[36px] min-h-[36px] rounded-xl text-slate-400 hover:text-white hover:bg-white/[0.06] flex items-center justify-center cursor-pointer"
+                aria-label={isAr ? 'إغلاق' : 'Close'}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto">
+              {firebaseUser ? (
+                <div className="space-y-4">
+                  <div className="rounded-xl bg-[#05080F] border border-white/[0.1] p-4 space-y-1.5">
+                    {firebaseUser.displayName && (
+                      <p className="text-sm font-bold text-white">{firebaseUser.displayName}</p>
+                    )}
+                    <p className="font-code text-xs text-[#5EEAD4]" dir="ltr">
+                      {firebaseUser.email}
+                    </p>
+                    <p className="text-[11px] text-slate-400 pt-1">
+                      {license.activated
+                        ? license.permanent
+                          ? isAr
+                            ? 'حالة الاشتراك: تفعيل دائم (مدى الحياة)'
+                            : 'Subscription: Lifetime'
+                          : isAr
+                            ? 'حالة الاشتراك: اشتراك شهري نشط'
+                            : 'Subscription: Active Monthly Plan'
+                        : isAr
+                          ? 'حالة الاشتراك: غير مفعّل بعد — يمكنك إدخال كود التفعيل عند الرغبة'
+                          : 'Subscription: Not activated yet'}
+                    </p>
+                  </div>
+
+                  {!license.activated && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthModalOpen(false);
+                        setActivationModalOpen(true);
+                      }}
+                      className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <KeyRound className="w-4 h-4" />
+                      <span>{isAr ? 'تفعيل الاشتراك الآن' : 'Activate Subscription'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await signOutFirebase();
+                      setAuthModalOpen(false);
+                      onNotify('info', isAr ? 'تم تسجيل الخروج من الحساب' : 'Signed out');
+                    }}
+                    className="w-full h-10 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-500/30 text-xs font-bold text-rose-200 inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>{isAr ? 'تسجيل الخروج' : 'Sign Out'}</span>
+                  </button>
+                </div>
+              ) : (
+                <AuthFormView
+                  mode="customer"
+                  lang={lang}
+                  currentUser={firebaseUser}
+                  onSuccess={() => setAuthModalOpen(false)}
+                  onNotify={onNotify}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Admin Activation Codes Manager Modal */}
       <AdminCodesModal

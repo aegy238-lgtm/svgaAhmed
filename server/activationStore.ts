@@ -35,6 +35,10 @@ interface AdminAuthState {
 }
 
 export const DEFAULT_WHATSAPP_PHONE = '201027633072';
+export const ADMIN_EMAIL = 'hhghjfhjdgkxzz@gmail.com';
+const FIREBASE_PROJECT_ID = 'ahmed-effects';
+const FIREBASE_WEB_API_KEY = 'AIzaSyAy4WXopWve015Ecir2GX18dwwpxM_DBJc';
+const FIRESTORE_BASE_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 
 interface PersistedActivationState {
   secretHex?: string;
@@ -377,11 +381,13 @@ export class ActivationStore {
   redeemCode(
     rawCode: string,
     existingLicenseToken?: string | null,
+    externalRecord?: ActivationCodeRecord | null,
   ): {
     ok: boolean;
     error?: string;
     licenseToken?: string;
     payload?: StudioLicensePayload;
+    record?: ActivationCodeRecord;
   } {
     const code = this.normalizeCode(rawCode);
     if (!/^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(code)) {
@@ -398,6 +404,23 @@ export class ActivationStore {
     }
 
     let record = this.state.codes.find((c) => c.code === code);
+
+    // Hydrate from verified Firestore record if present
+    if (!record && externalRecord && externalRecord.code === code) {
+      record = {
+        ...externalRecord,
+        code,
+        plan: externalRecord.plan === 'monthly' ? 'monthly' : 'permanent',
+        maxUses: Math.max(1, Number(externalRecord.maxUses) || 1),
+        uses: Math.max(0, Number(externalRecord.uses) || 0),
+        revoked: Boolean(externalRecord.revoked),
+      };
+      this.state.codes.unshift(record);
+    } else if (record && externalRecord && externalRecord.code === code) {
+      record.revoked = externalRecord.revoked;
+      record.uses = Math.max(record.uses, Number(externalRecord.uses) || 0);
+      if (externalRecord.expiresAt) record.expiresAt = externalRecord.expiresAt;
+    }
 
     // If the code isn't in local JSON (e.g. generated on another container with same ACTIVATION_SECRET),
     // verify cryptographic HMAC signature.
@@ -460,6 +483,143 @@ export class ActivationStore {
       ok: true,
       licenseToken: this.signLicense(payload),
       payload,
+      record,
     };
+  }
+
+  private parseFirestoreString(field: Record<string, unknown> | undefined): string | null {
+    if (!field || typeof field.stringValue !== 'string') return null;
+    return field.stringValue;
+  }
+
+  private parseFirestoreNumber(field: Record<string, unknown> | undefined): number | null {
+    if (!field) return null;
+    if (typeof field.integerValue === 'string' || typeof field.integerValue === 'number') {
+      const n = Number(field.integerValue);
+      return Number.isFinite(n) ? n : null;
+    }
+    if (typeof field.doubleValue === 'number') {
+      return Number.isFinite(field.doubleValue) ? field.doubleValue : null;
+    }
+    return null;
+  }
+
+  private parseFirestoreBool(field: Record<string, unknown> | undefined): boolean | null {
+    if (!field || typeof field.booleanValue !== 'boolean') return null;
+    return field.booleanValue;
+  }
+
+  async lookupCodeInFirestore(rawCode: string): Promise<ActivationCodeRecord | null> {
+    const code = this.normalizeCode(rawCode);
+    if (!/^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(code)) {
+      return null;
+    }
+    try {
+      const res = await fetch(
+        `${FIRESTORE_BASE_URL}/studio_activation_codes/${encodeURIComponent(code)}?key=${FIREBASE_WEB_API_KEY}`,
+        {signal: AbortSignal.timeout(4500)},
+      );
+      if (!res.ok) return null;
+      const docJson = (await res.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+      const parsedCode = this.parseFirestoreString(f.code);
+      if (!parsedCode || parsedCode !== code) return null;
+      const planRaw = this.parseFirestoreString(f.plan);
+      const plan: ActivationPlan = planRaw === 'monthly' ? 'monthly' : 'permanent';
+      return {
+        id: this.parseFirestoreString(f.id) || `CODE_FS_${Date.now().toString(36).toUpperCase()}`,
+        code: parsedCode,
+        plan,
+        note: this.parseFirestoreString(f.note) || undefined,
+        maxUses: Math.max(1, this.parseFirestoreNumber(f.maxUses) ?? 1),
+        uses: Math.max(0, this.parseFirestoreNumber(f.uses) ?? 0),
+        revoked: this.parseFirestoreBool(f.revoked) ?? false,
+        createdAt: this.parseFirestoreString(f.createdAt) || new Date().toISOString(),
+        expiresAt: this.parseFirestoreString(f.expiresAt),
+        redeemedAt: this.parseFirestoreString(f.redeemedAt),
+        lastUsedAt: this.parseFirestoreString(f.lastUsedAt),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchWhatsappFromFirestore(): Promise<string> {
+    try {
+      const res = await fetch(
+        `${FIRESTORE_BASE_URL}/studio_config/settings?key=${FIREBASE_WEB_API_KEY}`,
+        {signal: AbortSignal.timeout(3500)},
+      );
+      if (!res.ok) return this.getWhatsappPhone();
+      const docJson = (await res.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const phoneRaw = this.parseFirestoreString(docJson.fields?.whatsappPhone);
+      if (phoneRaw) {
+        const digits = phoneRaw.replace(/[^0-9]/g, '');
+        if (digits.length >= 8 && digits.length <= 15) {
+          if (this.state.whatsappPhone !== digits) {
+            this.state.whatsappPhone = digits;
+            this.persistState();
+          }
+          return digits;
+        }
+      }
+    } catch {
+      // Fallback to local stored WhatsApp
+    }
+    return this.getWhatsappPhone();
+  }
+
+  async redeemCodeAsync(
+    rawCode: string,
+    existingLicenseToken?: string | null,
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    licenseToken?: string;
+    payload?: StudioLicensePayload;
+    record?: ActivationCodeRecord;
+  }> {
+    const fsRecord = await this.lookupCodeInFirestore(rawCode);
+    return this.redeemCode(rawCode, existingLicenseToken, fsRecord);
+  }
+
+  async verifyFirebaseAdminIdToken(
+    idToken: string,
+  ): Promise<{ok: boolean; email?: string; error?: string}> {
+    if (!idToken || idToken.length < 40) {
+      return {ok: false, error: 'رمز المصادقة غير صالح'};
+    }
+    try {
+      const res = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({idToken}),
+          signal: AbortSignal.timeout(5000),
+        },
+      );
+      if (!res.ok) {
+        return {ok: false, error: 'انتهت جلسة حساب الإدارة، أعد تسجيل الدخول'};
+      }
+      const data = (await res.json()) as {
+        users?: Array<{email?: string; emailVerified?: boolean; disabled?: boolean}>;
+      };
+      const user = data.users?.[0];
+      if (!user || user.disabled || !user.email) {
+        return {ok: false, error: 'تعذر التحقق من حساب الإدارة'};
+      }
+      if (user.email.trim().toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+        return {ok: false, error: `هذا الحساب غير مصرح له (${ADMIN_EMAIL} فقط)`};
+      }
+      return {ok: true, email: user.email};
+    } catch {
+      return {ok: false, error: 'تعذر الاتصال بخدمة التحقق من Firebase'};
+    }
   }
 }

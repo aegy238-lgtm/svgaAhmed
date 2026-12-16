@@ -14,8 +14,11 @@ import {
   Link2,
   Loader2,
   Lock,
+  LogOut,
+  Mail,
   Pencil,
   Plus,
+  RefreshCw,
   ShieldCheck,
   Sparkles,
   Star,
@@ -25,7 +28,14 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import type {User} from 'firebase/auth';
 import {useEffect, useRef, useState} from 'react';
+import {
+  onFirebaseAuthStateChanged,
+  refreshFirebaseUser,
+  resendFirebaseVerification,
+  signOutFirebase,
+} from '../firebase';
 import type {
   AppLanguage,
   Category,
@@ -141,6 +151,15 @@ export function DevDashboard({
   const [draftCdnUrl, setDraftCdnUrl] = useState(cdnBaseUrl);
   const [savingCdn, setSavingCdn] = useState(false);
   const [copiedLinksKind, setCopiedLinksKind] = useState<'txt' | 'json' | string | null>(null);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [verifyingEmailBusy, setVerifyingEmailBusy] = useState(false);
+
+  useEffect(() => {
+    const unsub = onFirebaseAuthStateChanged((user) => {
+      setFirebaseUser(user);
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -473,6 +492,48 @@ export function DevDashboard({
     }
   };
 
+  const handleResendAdminVerification = async () => {
+    if (!firebaseUser || verifyingEmailBusy) return;
+    setVerifyingEmailBusy(true);
+    try {
+      await resendFirebaseVerification(firebaseUser);
+      onNotify(
+        'success',
+        isAr ? 'تم إرسال رابط تأكيد البريد الإلكتروني' : 'Verification email sent',
+        firebaseUser.email || undefined,
+      );
+    } catch (err) {
+      onNotify(
+        'error',
+        isAr ? 'تعذر إرسال رابط التأكيد' : 'Failed to send verification email',
+        err instanceof Error ? err.message : undefined,
+      );
+    } finally {
+      setVerifyingEmailBusy(false);
+    }
+  };
+
+  const handleRefreshAdminStatus = async () => {
+    if (!firebaseUser || verifyingEmailBusy) return;
+    setVerifyingEmailBusy(true);
+    try {
+      const updated = await refreshFirebaseUser(firebaseUser);
+      setFirebaseUser({...updated} as User);
+      if (updated.emailVerified) {
+        onNotify('success', isAr ? 'تم تأكيد بريد الإدارة بنجاح' : 'Admin email verified');
+      } else {
+        onNotify('info', isAr ? 'لم يتم تأكيد البريد بعد، افتح رابط التأكيد في بريدك' : 'Email not verified yet');
+      }
+    } finally {
+      setVerifyingEmailBusy(false);
+    }
+  };
+
+  const handleAdminSignOut = async () => {
+    await signOutFirebase();
+    onNotify('info', isAr ? 'تم تسجيل الخروج من حساب لوحة التحكم' : 'Signed out of admin account');
+  };
+
   const handleCopyAllLinks = async (format: 'txt' | 'json') => {
     const payload =
       format === 'txt'
@@ -669,6 +730,45 @@ export function DevDashboard({
               {isAr ? `ضغط ذكي (${unoptimizedCount})` : `Optimize (${unoptimizedCount})`}
             </span>
           </button>
+
+          {firebaseUser && (
+            <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 h-9 text-xs text-emerald-200">
+              <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
+                {firebaseUser.email}
+              </span>
+              {!firebaseUser.emailVerified && (
+                <>
+                  <button
+                    type="button"
+                    disabled={verifyingEmailBusy}
+                    onClick={handleResendAdminVerification}
+                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer"
+                    title={isAr ? 'إرسال رابط تأكيد البريد لتمكين الحفظ على Firebase' : 'Verify email for Firestore admin writes'}
+                  >
+                    {isAr ? 'تأكيد البريد' : 'Verify'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={verifyingEmailBusy}
+                    onClick={handleRefreshAdminStatus}
+                    className="p-1 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
+                    title={isAr ? 'تحديث حالة التأكيد' : 'Refresh status'}
+                  >
+                    <RefreshCw className={`w-3 h-3 ${verifyingEmailBusy ? 'animate-spin' : ''}`} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleAdminSignOut}
+                className="p-1 rounded hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 cursor-pointer"
+                title={isAr ? 'تسجيل الخروج من لوحة التحكم' : 'Sign out of admin dashboard'}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <button
             type="button"

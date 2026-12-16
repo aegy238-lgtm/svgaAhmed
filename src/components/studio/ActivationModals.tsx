@@ -1,3 +1,4 @@
+import type {User} from 'firebase/auth';
 import {
   Ban,
   Check,
@@ -6,6 +7,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  LogOut,
   MessageCircle,
   Pencil,
   Plus,
@@ -15,9 +17,16 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import {type FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {
+  auth,
+  isFirebaseAdminUser,
+  onFirebaseAuthStateChanged,
+  signOutFirebase,
+} from '../../firebase';
 import type {AppLanguage} from '../../types/gift';
 import {copyToClipboard} from '../../utils/media';
 import {
@@ -30,14 +39,17 @@ import {
   fetchStudioAdminStatus,
   listStudioAdminCodes,
   loginStudioAdmin,
+  loginStudioAdminWithFirebaseToken,
   obtainDevAdminSession,
   redeemStudioActivationCode,
+  restoreUserSubscriptionFromFirestore,
   type StudioAdminCodeRecord,
   type StudioAdminStatus,
   type StudioLicenseState,
   toggleStudioAdminCodeRevoked,
   updateStudioAdminWhatsapp,
 } from '../../utils/studioActivationClient';
+import {AuthFormView} from '../auth/AuthFormView';
 
 const FULL_CODE_REGEX = /^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
 
@@ -65,9 +77,18 @@ export function ActivationGateModal({
   const [customerName, setCustomerName] = useState('');
   const [requestedPlan, setRequestedPlan] = useState<ActivationPlan>('permanent');
   const [requestRef, setRequestRef] = useState('');
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+  const [checkingSavedSub, setCheckingSavedSub] = useState(false);
   const lastAutoTriedRef = useRef<string>('');
 
   const ownerPhone = (whatsappPhone || DEFAULT_OWNER_WHATSAPP).replace(/[^0-9]/g, '') || DEFAULT_OWNER_WHATSAPP;
+
+  useEffect(() => {
+    const unsub = onFirebaseAuthStateChanged((u) => {
+      setFirebaseUser(u);
+    });
+    return unsub;
+  }, []);
 
   useEffect(() => {
     if (!isOpen) {
@@ -76,17 +97,43 @@ export function ActivationGateModal({
     } else {
       const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
       setRequestRef(`REQ-${rand}`);
+      if (firebaseUser?.displayName && !customerName) {
+        setCustomerName(firebaseUser.displayName);
+      }
     }
-  }, [isOpen]);
+  }, [isOpen, firebaseUser?.displayName]);
+
+  // If the signed-in user already has an active subscription in Firestore, restore it automatically
+  useEffect(() => {
+    if (!isOpen || !firebaseUser) return;
+    let active = true;
+    setCheckingSavedSub(true);
+    void restoreUserSubscriptionFromFirestore(firebaseUser)
+      .then((restored) => {
+        if (active && restored?.activated) {
+          onNotify(
+            'success',
+            isAr ? 'تمت استعادة اشتراكك المرتبط بالحساب' : 'Account subscription restored',
+          );
+          onActivated(restored);
+        }
+      })
+      .finally(() => {
+        if (active) setCheckingSavedSub(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, firebaseUser?.uid]);
 
   const submitCode = useCallback(
     async (rawCode: string) => {
       const normalized = rawCode.trim().toUpperCase();
-      if (!normalized || submitting) return;
+      if (!normalized || submitting || !firebaseUser) return;
       setSubmitting(true);
       setErrorMsg(null);
       try {
-        const nextLicense = await redeemStudioActivationCode(normalized);
+        const nextLicense = await redeemStudioActivationCode(normalized, firebaseUser);
         onNotify(
           'success',
           isAr ? 'تم تفعيل حسابك بنجاح!' : 'Activation Successful!',
@@ -106,14 +153,15 @@ export function ActivationGateModal({
         setSubmitting(false);
       }
     },
-    [isAr, onActivated, onNotify, submitting],
+    [firebaseUser, isAr, onActivated, onNotify, submitting],
   );
 
-  // Auto-activate immediately when user types or pastes a full valid code format
+  // Auto-activate immediately when signed-in user types or pastes a full valid code format
   useEffect(() => {
     const clean = code.trim().toUpperCase();
     if (
       isOpen &&
+      firebaseUser &&
       FULL_CODE_REGEX.test(clean) &&
       lastAutoTriedRef.current !== clean &&
       !submitting
@@ -121,7 +169,7 @@ export function ActivationGateModal({
       lastAutoTriedRef.current = clean;
       void submitCode(clean);
     }
-  }, [code, isOpen, submitCode, submitting]);
+  }, [code, firebaseUser, isOpen, submitCode, submitting]);
 
   const requestWhatsappHref = useMemo(() => {
     const appOrigin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -139,6 +187,7 @@ export function ActivationGateModal({
           'مرحباً، أطلب كود تفعيل ستوديو الصيغ والتحويل:',
           `• رقم الطلب: ${requestRef || 'REQ'}`,
           customerName.trim() ? `• الاسم: ${customerName.trim()}` : null,
+          firebaseUser?.email ? `• بريد الحساب: ${firebaseUser.email}` : null,
           `• الباقة المطلوبة: ${planLabel}`,
           appOrigin ? `• رابط المنصة: ${appOrigin}` : null,
         ].filter(Boolean)
@@ -146,12 +195,13 @@ export function ActivationGateModal({
           'Hello, I would like to request an Effects Studio activation code:',
           `• Request ID: ${requestRef || 'REQ'}`,
           customerName.trim() ? `• Name: ${customerName.trim()}` : null,
+          firebaseUser?.email ? `• Account Email: ${firebaseUser.email}` : null,
           `• Requested Plan: ${planLabel}`,
           appOrigin ? `• App URL: ${appOrigin}` : null,
         ].filter(Boolean);
 
     return `https://wa.me/${ownerPhone}?text=${encodeURIComponent(lines.join('\n'))}`;
-  }, [customerName, isAr, ownerPhone, requestRef, requestedPlan]);
+  }, [customerName, firebaseUser?.email, isAr, ownerPhone, requestRef, requestedPlan]);
 
   if (!isOpen) return null;
 
@@ -173,7 +223,13 @@ export function ActivationGateModal({
             </span>
             <div>
               <h2 className="font-brand text-sm sm:text-base font-bold text-white">
-                {isAr ? 'تفعيل التحويل وتصدير الملفات' : 'Activate Format Conversion'}
+                {firebaseUser
+                  ? isAr
+                    ? 'تفعيل التحويل وتصدير الملفات'
+                    : 'Activate Format Conversion'
+                  : isAr
+                    ? 'تسجيل الدخول للاشتراك والتعديل'
+                    : 'Sign In to Subscribe & Edit'}
               </h2>
               <p className="text-[11px] text-slate-400">
                 {isAr ? 'الرفع والمعاينة متاحة مجاناً للجميع' : 'Preview & upload are free for everyone'}
@@ -192,64 +248,111 @@ export function ActivationGateModal({
         </div>
 
         <div className="p-5 space-y-5 overflow-y-auto">
-          {/* Code Redemption Form */}
-          <form
-            onSubmit={(e: FormEvent) => {
-              e.preventDefault();
-              void submitCode(code);
-            }}
-            className="space-y-3.5"
-          >
-            <div className="space-y-2">
-              <label className="text-xs font-semibold text-slate-200 block">
-                {isAr ? 'أدخل كود التفعيل' : 'Enter Activation Code'}
-              </label>
-              <input
-                type="text"
-                dir="ltr"
-                value={code}
-                onChange={(e) => {
-                  setErrorMsg(null);
-                  setCode(e.target.value.toUpperCase());
-                }}
-                placeholder="AE-PXXXX-XXXX-XXXX"
-                autoFocus
-                className="w-full h-12 px-4 rounded-xl bg-[#05080F] border border-white/[0.14] focus:border-[#2DD4BF] font-code text-sm tracking-wider text-center text-white placeholder-slate-600 focus:outline-none"
-              />
-              <p className="text-[11px] text-slate-400 text-center">
-                {isAr
-                  ? 'يتم التفعيل تلقائياً فور لصق أو كتابة الكود الصحيح'
-                  : 'Activates automatically as soon as a valid code is entered'}
-              </p>
-            </div>
-
-            {errorMsg && (
-              <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-xs text-rose-200 text-center">
-                {errorMsg}
+          {!firebaseUser ? (
+            <AuthFormView
+              mode="customer"
+              lang={lang}
+              currentUser={firebaseUser}
+              onSuccess={(user) => {
+                setFirebaseUser(user);
+                if (user.displayName) setCustomerName(user.displayName);
+              }}
+              onNotify={onNotify}
+            />
+          ) : (
+            <>
+              {/* Signed-In Account Chip */}
+              <div className="rounded-xl bg-[#05080F] border border-[#2DD4BF]/25 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <UserIcon className="w-4 h-4 text-[#2DD4BF] shrink-0" />
+                  <div className="min-w-0">
+                    {firebaseUser.displayName && (
+                      <p className="text-xs font-bold text-white truncate">
+                        {firebaseUser.displayName}
+                      </p>
+                    )}
+                    <p className="font-code text-[11px] text-[#5EEAD4] truncate" dir="ltr">
+                      {firebaseUser.email}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void signOutFirebase()}
+                  className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-slate-300 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3 h-3" />
+                  <span>{isAr ? 'تبديل' : 'Switch'}</span>
+                </button>
               </div>
-            )}
 
-            <button
-              type="submit"
-              disabled={submitting || !code.trim()}
-              className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer"
-            >
-              {submitting ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Unlock className="w-4 h-4" />
+              {checkingSavedSub && (
+                <div className="flex items-center justify-center gap-2 text-xs text-[#5EEAD4]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>
+                    {isAr ? 'جاري التحقق من اشتراك الحساب...' : 'Checking account subscription...'}
+                  </span>
+                </div>
               )}
-              <span>
-                {submitting
-                  ? isAr
-                    ? 'جاري التفعيل التلقائي...'
-                    : 'Activating...'
-                  : isAr
-                    ? 'تفعيل الآن'
-                    : 'Activate Now'}
-              </span>
-            </button>
-          </form>
+
+              {/* Code Redemption Form */}
+              <form
+                onSubmit={(e: FormEvent) => {
+                  e.preventDefault();
+                  void submitCode(code);
+                }}
+                className="space-y-3.5"
+              >
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-slate-200 block">
+                    {isAr ? 'أدخل كود التفعيل' : 'Enter Activation Code'}
+                  </label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={code}
+                    onChange={(e) => {
+                      setErrorMsg(null);
+                      setCode(e.target.value.toUpperCase());
+                    }}
+                    placeholder="AE-PXXXX-XXXX-XXXX"
+                    autoFocus
+                    className="w-full h-12 px-4 rounded-xl bg-[#05080F] border border-white/[0.14] focus:border-[#2DD4BF] font-code text-sm tracking-wider text-center text-white placeholder-slate-600 focus:outline-none"
+                  />
+                  <p className="text-[11px] text-slate-400 text-center">
+                    {isAr
+                      ? 'يتم التفعيل وربطه بحسابك تلقائياً فور إدخال الكود الصحيح'
+                      : 'Activates and binds to your account automatically'}
+                  </p>
+                </div>
+
+                {errorMsg && (
+                  <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-3.5 py-2.5 text-xs text-rose-200 text-center">
+                    {errorMsg}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting || !code.trim()}
+                  className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-extrabold inline-flex items-center justify-center gap-2 disabled:opacity-45 cursor-pointer"
+                >
+                  {submitting ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Unlock className="w-4 h-4" />
+                  )}
+                  <span>
+                    {submitting
+                      ? isAr
+                        ? 'جاري التفعيل التلقائي...'
+                        : 'Activating...'
+                      : isAr
+                        ? 'تفعيل الآن'
+                        : 'Activate Now'}
+                  </span>
+                </button>
+              </form>
 
           {/* Direct Customer-to-Owner WhatsApp Activation Request */}
           <div className="pt-4 border-t border-white/[0.08] space-y-3">
@@ -322,6 +425,8 @@ export function ActivationGateModal({
                 : 'Opens a direct WhatsApp chat with support to receive your activation code.'}
             </p>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>
@@ -357,6 +462,15 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   const [editingWhatsapp, setEditingWhatsapp] = useState(false);
   const [whatsappInput, setWhatsappInput] = useState(DEFAULT_OWNER_WHATSAPP);
   const [savingWhatsapp, setSavingWhatsapp] = useState(false);
+  const [adminUser, setAdminUser] = useState<User | null>(() => auth.currentUser);
+  const [showLegacyPasscode, setShowLegacyPasscode] = useState(false);
+
+  useEffect(() => {
+    const unsub = onFirebaseAuthStateChanged((u) => {
+      setAdminUser(u);
+    });
+    return unsub;
+  }, []);
 
   const loadCodes = useCallback(async () => {
     try {
@@ -371,6 +485,15 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
     setLoading(true);
     try {
       let st = await fetchStudioAdminStatus();
+      if (!st.authenticated && isFirebaseAdminUser(auth.currentUser)) {
+        try {
+          const token = await auth.currentUser!.getIdToken();
+          await loginStudioAdminWithFirebaseToken(token);
+          st = await fetchStudioAdminStatus();
+        } catch {
+          // Fall through
+        }
+      }
       if ((isDevMode || st.isDevEnv) && !st.authenticated) {
         const ok = await obtainDevAdminSession();
         if (ok) {
@@ -391,7 +514,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   useEffect(() => {
     void hydrate();
-  }, [hydrate]);
+  }, [hydrate, adminUser?.uid]);
 
   const handleBootstrap = async (e: FormEvent) => {
     e.preventDefault();
@@ -552,7 +675,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   const handleToggleRevoke = async (rec: StudioAdminCodeRecord) => {
     try {
-      await toggleStudioAdminCodeRevoked(rec.id, !rec.revoked);
+      await toggleStudioAdminCodeRevoked(rec.id, !rec.revoked, rec.code);
       setCodes((prev) =>
         prev.map((c) => (c.id === rec.id ? {...c, revoked: !rec.revoked} : c)),
       );
@@ -563,7 +686,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   const handleDelete = async (rec: StudioAdminCodeRecord) => {
     try {
-      await deleteStudioAdminCode(rec.id);
+      await deleteStudioAdminCode(rec.id, rec.code);
       setCodes((prev) => prev.filter((c) => c.id !== rec.id));
       if (latestCreated?.id === rec.id) setLatestCreated(null);
       onNotify('info', isAr ? 'تم حذف الكود' : 'Code deleted');
@@ -582,93 +705,129 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   }
 
   if (!status?.authenticated) {
-    // First-run admin setup when no passcode exists yet
-    if (!status?.hasPasscode) {
-      return (
-        <form
-          onSubmit={handleBootstrap}
-          className="rounded-2xl bg-[#0A101B] border border-[#2DD4BF]/30 p-5 space-y-4 max-w-md mx-auto"
-        >
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="w-5 h-5 text-[#2DD4BF] shrink-0" />
-            <div>
-              <h3 className="text-sm font-bold text-white">
-                {isAr ? 'إعداد كلمة مرور الإدارة لأول مرة' : 'First-Run Admin Setup'}
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                {isAr
-                  ? 'عيّن كلمة مرور خاصة بك لإصدار أكواد التفعيل من النسخة المنشورة'
-                  : 'Set an admin passcode to issue activation codes on live builds'}
-              </p>
+    return (
+      <div className="rounded-2xl bg-[#0A101B] border border-white/[0.1] p-5 space-y-4 max-w-md mx-auto">
+        {!showLegacyPasscode ? (
+          <>
+            <AuthFormView
+              mode="admin"
+              lang={lang}
+              currentUser={adminUser}
+              onSuccess={async (user) => {
+                try {
+                  const idToken = await user.getIdToken();
+                  await loginStudioAdminWithFirebaseToken(idToken);
+                  await hydrate();
+                } catch (err) {
+                  onNotify(
+                    'error',
+                    err instanceof Error ? err.message : 'تعذر دخول الإدارة',
+                  );
+                }
+              }}
+              onNotify={onNotify}
+            />
+            <button
+              type="button"
+              onClick={() => setShowLegacyPasscode(true)}
+              className="w-full text-[11px] text-slate-400 hover:text-[#5EEAD4] text-center cursor-pointer"
+            >
+              {isAr ? 'أو الدخول بكلمة مرور الأكواد الاحتياطية' : 'Or sign in with backup admin passcode'}
+            </button>
+          </>
+        ) : !status?.hasPasscode ? (
+          <form onSubmit={handleBootstrap} className="space-y-4">
+            <div className="flex items-center gap-2.5">
+              <ShieldCheck className="w-5 h-5 text-[#2DD4BF] shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {isAr ? 'إعداد كلمة مرور الإدارة لأول مرة' : 'First-Run Admin Setup'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {isAr
+                    ? 'عيّن كلمة مرور احتياطية لإدارة الأكواد'
+                    : 'Set a backup admin passcode for activation codes'}
+                </p>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-2.5">
+            <div className="space-y-2.5">
+              <input
+                type="password"
+                value={passcodeInput}
+                onChange={(e) => setPasscodeInput(e.target.value)}
+                placeholder={isAr ? 'كلمة المرور (6 أحرف فأكثر)' : 'Passcode (min 6 chars)'}
+                className="w-full h-11 px-3.5 rounded-xl bg-[#05080F] border border-white/[0.12] text-sm text-white focus:outline-none focus:border-[#2DD4BF]"
+              />
+              <input
+                type="password"
+                value={confirmPasscode}
+                onChange={(e) => setConfirmPasscode(e.target.value)}
+                placeholder={isAr ? 'تأكيد كلمة المرور' : 'Confirm passcode'}
+                className="w-full h-11 px-3.5 rounded-xl bg-[#05080F] border border-white/[0.12] text-sm text-white focus:outline-none focus:border-[#2DD4BF]"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
+              <span>{isAr ? 'حفظ والدخول لإدارة الأكواد' : 'Save & Open Manager'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLegacyPasscode(false)}
+              className="w-full text-[11px] text-slate-400 hover:text-white cursor-pointer"
+            >
+              {isAr ? 'العودة لتسجيل الدخول بالبريد وكلمة المرور' : 'Back to Email & Password Login'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div className="flex items-center gap-2.5">
+              <Lock className="w-5 h-5 text-[#2DD4BF] shrink-0" />
+              <div>
+                <h3 className="text-sm font-bold text-white">
+                  {isAr ? 'دخول الإدارة — أكواد التفعيل' : 'Admin Login — Activation Codes'}
+                </h3>
+                <p className="text-[11px] text-slate-400">
+                  {isAr
+                    ? 'أدخل كلمة مرور الإدارة لإنشاء ونسخ أكواد التفعيل'
+                    : 'Enter admin passcode to create and manage codes'}
+                </p>
+              </div>
+            </div>
+
             <input
               type="password"
               value={passcodeInput}
               onChange={(e) => setPasscodeInput(e.target.value)}
-              placeholder={isAr ? 'كلمة المرور (6 أحرف فأكثر)' : 'Passcode (min 6 chars)'}
+              placeholder={isAr ? 'كلمة مرور الإدارة...' : 'Admin passcode...'}
+              autoFocus
               className="w-full h-11 px-3.5 rounded-xl bg-[#05080F] border border-white/[0.12] text-sm text-white focus:outline-none focus:border-[#2DD4BF]"
             />
-            <input
-              type="password"
-              value={confirmPasscode}
-              onChange={(e) => setConfirmPasscode(e.target.value)}
-              placeholder={isAr ? 'تأكيد كلمة المرور' : 'Confirm passcode'}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#05080F] border border-white/[0.12] text-sm text-white focus:outline-none focus:border-[#2DD4BF]"
-            />
-          </div>
 
-          <button
-            type="submit"
-            disabled={authBusy}
-            className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
-            <span>{isAr ? 'حفظ والدخول لإدارة الأكواد' : 'Save & Open Manager'}</span>
-          </button>
-        </form>
-      );
-    }
+            <button
+              type="submit"
+              disabled={authBusy || !passcodeInput.trim()}
+              className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Unlock className="w-4 h-4" />}
+              <span>{isAr ? 'دخول' : 'Unlock'}</span>
+            </button>
 
-    return (
-      <form
-        onSubmit={handleLogin}
-        className="rounded-2xl bg-[#0A101B] border border-white/[0.1] p-5 space-y-4 max-w-md mx-auto"
-      >
-        <div className="flex items-center gap-2.5">
-          <Lock className="w-5 h-5 text-[#2DD4BF] shrink-0" />
-          <div>
-            <h3 className="text-sm font-bold text-white">
-              {isAr ? 'دخول الإدارة — أكواد التفعيل' : 'Admin Login — Activation Codes'}
-            </h3>
-            <p className="text-[11px] text-slate-400">
-              {isAr
-                ? 'أدخل كلمة مرور الإدارة لإنشاء ونسخ أكواد التفعيل'
-                : 'Enter admin passcode to create and manage codes'}
-            </p>
-          </div>
-        </div>
-
-        <input
-          type="password"
-          value={passcodeInput}
-          onChange={(e) => setPasscodeInput(e.target.value)}
-          placeholder={isAr ? 'كلمة مرور الإدارة...' : 'Admin passcode...'}
-          autoFocus
-          className="w-full h-11 px-3.5 rounded-xl bg-[#05080F] border border-white/[0.12] text-sm text-white focus:outline-none focus:border-[#2DD4BF]"
-        />
-
-        <button
-          type="submit"
-          disabled={authBusy || !passcodeInput.trim()}
-          className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-        >
-          {authBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Unlock className="w-4 h-4" />}
-          <span>{isAr ? 'دخول' : 'Unlock'}</span>
-        </button>
-      </form>
+            <button
+              type="button"
+              onClick={() => setShowLegacyPasscode(false)}
+              className="w-full text-[11px] text-slate-400 hover:text-white cursor-pointer"
+            >
+              {isAr ? 'العودة لتسجيل الدخول بالبريد وكلمة المرور' : 'Back to Email & Password Login'}
+            </button>
+          </form>
+        )}
+      </div>
     );
   }
 

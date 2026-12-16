@@ -12,7 +12,9 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
+import type {User} from 'firebase/auth';
 import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
+import {AuthFormView} from './components/auth/AuthFormView';
 import {HeroSection} from './components/HeroSection';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {PhoneLightboxModal} from './components/PhoneLightboxModal';
@@ -22,6 +24,7 @@ import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
 import {prewarmEmbeddedCoverShards} from './data/embeddedCovers';
+import {auth, isFirebaseAdminUser, onFirebaseAuthStateChanged} from './firebase';
 
 const EffectsStudioPage = lazy(() =>
   import('./components/EffectsStudioPage').then((m) => ({default: m.EffectsStudioPage})),
@@ -146,6 +149,14 @@ export default function App() {
 
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+
+  useEffect(() => {
+    const unsub = onFirebaseAuthStateChanged((user) => {
+      setFirebaseUser(user);
+    });
+    return unsub;
+  }, []);
 
   // Double-layer Dev-Only Gate:
   // 1) Vite static build check (import.meta.env.DEV is statically false in production builds)
@@ -306,7 +317,7 @@ export default function App() {
     window.history.replaceState({}, '', cleanUrl);
 
     setActiveView('effects-studio');
-    void redeemStudioActivationCode(codeParam)
+    void redeemStudioActivationCode(codeParam, auth.currentUser)
       .then((res) => {
         setStudioLicenseVersion((v) => v + 1);
         notify(
@@ -907,58 +918,76 @@ export default function App() {
         </div>
       ) : activeView === 'dashboard' && canShowDashboard ? (
         <main className="flex-1">
-          <Suspense
-            fallback={
-              <div className="p-10 text-center text-xs text-slate-400">
-                {isAr ? 'جاري تحميل لوحة التحكم...' : 'Loading dashboard...'}
+          {!isFirebaseAdminUser(firebaseUser) ? (
+            <div className="max-w-md mx-auto px-4 py-12">
+              <div className="rounded-2xl bg-[#0A101B] border border-[#2DD4BF]/30 p-6 shadow-2xl">
+                <AuthFormView
+                  mode="admin"
+                  lang={lang}
+                  currentUser={firebaseUser}
+                  onSuccess={(user) => setFirebaseUser(user)}
+                  onCancel={() => {
+                    setDashboardTab('gifts');
+                    setActiveView('showcase');
+                  }}
+                  onNotify={notify}
+                />
               </div>
-            }
-          >
-            <DevDashboard
-              lang={lang}
-              gifts={gifts}
-              categories={categories}
-              manifest={manifest}
-              folders={folders}
-              initialTab={dashboardTab}
-              cdnBaseUrl={library?.cdnBaseUrl}
-              stats={library?.stats}
-              mergingIds={mergingIds}
-              isMergingAll={isMergingAll}
-              onBackToShowcase={() => {
-                setDashboardTab('gifts');
-                setActiveView('showcase');
-              }}
-              onPreviewPublishedMode={() => {
-                setSimulatePublished(true);
-                setActiveView('showcase');
-                notify(
-                  'info',
-                  isAr
-                    ? 'أنت الآن تعاين النسخة المنشورة (بدون لوحة التحكم)'
-                    : 'Previewing published visitor view (Dashboard hidden)',
-                );
-              }}
-              onOpenUpload={() => setUploadOpen(true)}
-              onOpenFoldersPreview={() => setFoldersModalOpen(true)}
-              onMergeSingle={handleMergeGift}
-              onUnmergeSingle={handleUnmergeGift}
-              onMergeAll={() => handleMergeAll()}
-              onInlineUpdateGift={handleUpdateGift}
-              onDeleteGift={(g) => setDeleteTarget(g)}
-              onPreviewGift={(g) => openLightboxForGift(g, gifts)}
-              onAddCategory={handleAddCategory}
-              onRenameCategory={handleRenameCategory}
-              onDeleteCategory={handleDeleteCategory}
-              onAddFolder={handleAddFolder}
-              onUpdateFolder={handleUpdateFolder}
-              onDeleteFolder={handleDeleteFolder}
-              onImportBackup={handleImportBackup}
-              onRefreshLibrary={refreshLibrary}
-              onAtomicDeleteAll={handleAtomicDeleteAll}
-              onNotify={notify}
-            />
-          </Suspense>
+            </div>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs text-slate-400">
+                  {isAr ? 'جاري تحميل لوحة التحكم...' : 'Loading dashboard...'}
+                </div>
+              }
+            >
+              <DevDashboard
+                lang={lang}
+                gifts={gifts}
+                categories={categories}
+                manifest={manifest}
+                folders={folders}
+                initialTab={dashboardTab}
+                cdnBaseUrl={library?.cdnBaseUrl}
+                stats={library?.stats}
+                mergingIds={mergingIds}
+                isMergingAll={isMergingAll}
+                onBackToShowcase={() => {
+                  setDashboardTab('gifts');
+                  setActiveView('showcase');
+                }}
+                onPreviewPublishedMode={() => {
+                  setSimulatePublished(true);
+                  setActiveView('showcase');
+                  notify(
+                    'info',
+                    isAr
+                      ? 'أنت الآن تعاين النسخة المنشورة (بدون لوحة التحكم)'
+                      : 'Previewing published visitor view (Dashboard hidden)',
+                  );
+                }}
+                onOpenUpload={() => setUploadOpen(true)}
+                onOpenFoldersPreview={() => setFoldersModalOpen(true)}
+                onMergeSingle={handleMergeGift}
+                onUnmergeSingle={handleUnmergeGift}
+                onMergeAll={() => handleMergeAll()}
+                onInlineUpdateGift={handleUpdateGift}
+                onDeleteGift={(g) => setDeleteTarget(g)}
+                onPreviewGift={(g) => openLightboxForGift(g, gifts)}
+                onAddCategory={handleAddCategory}
+                onRenameCategory={handleRenameCategory}
+                onDeleteCategory={handleDeleteCategory}
+                onAddFolder={handleAddFolder}
+                onUpdateFolder={handleUpdateFolder}
+                onDeleteFolder={handleDeleteFolder}
+                onImportBackup={handleImportBackup}
+                onRefreshLibrary={refreshLibrary}
+                onAtomicDeleteAll={handleAtomicDeleteAll}
+                onNotify={notify}
+              />
+            </Suspense>
+          )}
         </main>
       ) : (
         <div className="flex-1 flex min-w-0">

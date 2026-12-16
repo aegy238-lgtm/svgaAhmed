@@ -2079,9 +2079,9 @@ async function startServer() {
   );
 
   // Studio Activation Status (free preview for everyone; permanent unlock on valid code)
-  app.get('/api/studio/activation/status', (req, res) => {
+  app.get('/api/studio/activation/status', async (req, res) => {
     const resolved = resolveStudioLicenseFromReq(req);
-    const whatsappPhone = activationStore.getWhatsappPhone();
+    const whatsappPhone = await activationStore.fetchWhatsappFromFirestore();
     if (!resolved) {
       res.json({activated: false, whatsappPhone});
       return;
@@ -2097,14 +2097,14 @@ async function startServer() {
     });
   });
 
-  app.post('/api/studio/activation/redeem', (req, res) => {
+  app.post('/api/studio/activation/redeem', async (req, res) => {
     if (!verifySameOriginMutation(req)) {
       res.status(403).json({error: 'طلب غير مصرح به'});
       return;
     }
     const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
     const existing = resolveStudioLicenseFromReq(req)?.token ?? null;
-    const result = activationStore.redeemCode(rawCode, existing);
+    const result = await activationStore.redeemCodeAsync(rawCode, existing);
     if (!result.ok || !result.licenseToken || !result.payload) {
       res.status(400).json({error: result.error || 'كود التفعيل غير صالح'});
       return;
@@ -2117,6 +2117,7 @@ async function startServer() {
       expiresAt: result.payload.exp ? new Date(result.payload.exp).toISOString() : null,
       codeMask: maskCode(result.payload.code),
       licenseToken: result.licenseToken,
+      record: result.record,
     });
   });
 
@@ -2181,6 +2182,21 @@ async function startServer() {
     }
     const adminToken = activationStore.issueAdminToken();
     res.json({adminToken});
+  });
+
+  app.post('/api/studio/admin/firebase-login', async (req, res) => {
+    if (!verifySameOriginMutation(req)) {
+      res.status(403).json({error: 'طلب غير مصرح به'});
+      return;
+    }
+    const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
+    const verified = await activationStore.verifyFirebaseAdminIdToken(idToken);
+    if (!verified.ok) {
+      res.status(401).json({error: verified.error || 'حساب الإدارة غير مصرح له'});
+      return;
+    }
+    const adminToken = activationStore.issueAdminToken();
+    res.json({adminToken, email: verified.email});
   });
 
   app.post('/api/studio/admin/passcode', requireStudioAdmin, (req, res) => {
