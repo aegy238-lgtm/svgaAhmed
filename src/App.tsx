@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type {User} from 'firebase/auth';
-import {lazy, Suspense, useCallback, useEffect, useMemo, useState} from 'react';
+import {lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AuthFormView} from './components/auth/AuthFormView';
 import {HeroSection} from './components/HeroSection';
 import {OfflineIndicator} from './components/OfflineIndicator';
@@ -58,9 +58,6 @@ const ConfirmDeleteModal = lazy(() =>
 const ActivationGateModal = lazy(() =>
   import('./components/studio/ActivationModals').then((m) => ({default: m.ActivationGateModal})),
 );
-const AdminCodesModal = lazy(() =>
-  import('./components/studio/ActivationModals').then((m) => ({default: m.AdminCodesModal})),
-);
 import type {
   AppLanguage,
   DurationFilter,
@@ -95,8 +92,10 @@ import {
   probeStreamProxySupport,
 } from './utils/phoneCache';
 import {
+  clearInMemoryAdminToken,
   fetchStudioActivationStatus,
   isInMemoryAdminAuthenticated,
+  loginStudioAdminWithFirebaseToken,
   redeemStudioActivationCode,
   restoreUserSubscriptionFromFirestore,
   type StudioLicenseState,
@@ -163,7 +162,6 @@ export default function App() {
     licenseToken: null,
   });
   const [activationModalOpen, setActivationModalOpen] = useState(false);
-  const [adminPanelModalOpen, setAdminPanelModalOpen] = useState(false);
   const [pendingCodeFromUrl, setPendingCodeFromUrl] = useState('');
 
   // Phone Lightbox Carousel State
@@ -185,12 +183,31 @@ export default function App() {
     isInMemoryAdminAuthenticated(),
   );
 
+  const hadFirebaseUserRef = useRef(false);
+
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((user) => {
       setFirebaseUser(user);
       if (user) {
+        hadFirebaseUserRef.current = true;
         void upsertUserProfileInFirestore(user).catch(() => {});
-        void checkIsFirebaseAdmin(user).then(setIsFirestoreAdmin);
+        void checkIsFirebaseAdmin(user).then(async (isAdmin) => {
+          setIsFirestoreAdmin(isAdmin);
+          if (isAdmin) {
+            if (!isInMemoryAdminAuthenticated()) {
+              const idToken = await user.getIdToken().catch(() => null);
+              if (idToken) {
+                await loginStudioAdminWithFirebaseToken(idToken)
+                  .then(() => {
+                    setAdminSessionUnlocked(true);
+                  })
+                  .catch(() => {});
+              }
+            } else {
+              setAdminSessionUnlocked(true);
+            }
+          }
+        });
         void restoreUserSubscriptionFromFirestore(user).then((restored) => {
           if (restored?.activated) {
             setStudioLicense(restored);
@@ -199,6 +216,11 @@ export default function App() {
         });
       } else {
         setIsFirestoreAdmin(false);
+        if (hadFirebaseUserRef.current) {
+          hadFirebaseUserRef.current = false;
+          clearInMemoryAdminToken();
+          setAdminSessionUnlocked(false);
+        }
       }
     });
     return unsub;
@@ -219,14 +241,11 @@ export default function App() {
     isFirestoreAdmin ||
     (adminSessionUnlocked && isInMemoryAdminAuthenticated());
 
-  // Double-layer Dev-Only Gate:
-  // 1) Vite static build check (import.meta.env.DEV is statically false in production builds)
-  // 2) Hostname check blocking AI Studio shared/published URLs (ais-pre-*)
-  // 3) Server-verified library.isDevMode flag
+  // Dev environment check OR verified Admin authorization unlocks full Dashboard & library controls
   const isTrueDevEnv = Boolean(
     IS_VITE_DEV && !IS_PUBLISHED_HOST && library?.isDevMode,
   );
-  const canShowDashboard = isTrueDevEnv && !simulatePublished;
+  const canShowDashboard = (isTrueDevEnv || isAdminAuthorized) && !simulatePublished;
 
   // Keep HTML dir & lang synced
   useEffect(() => {
@@ -329,6 +348,12 @@ export default function App() {
       setLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (adminSessionUnlocked) {
+      void refreshLibrary();
+    }
+  }, [adminSessionUnlocked, refreshLibrary]);
 
   useEffect(() => {
     let active = true;
@@ -819,19 +844,15 @@ export default function App() {
               <span>{isAr ? 'عارض الصيغ' : 'Effects Studio'}</span>
             </button>
 
-            {/* Control Panel link — DevDashboard in Dev mode, or Admin Panel Modal when signed in as Admin in Published mode */}
-            {(canShowDashboard || isAdminAuthorized) && (
+            {/* Control Panel link — available in Dev mode and whenever signed in as Manager/Admin */}
+            {canShowDashboard && (
               <button
                 type="button"
-                onClick={() => {
-                  if (canShowDashboard) {
-                    setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'));
-                  } else {
-                    setAdminPanelModalOpen(true);
-                  }
-                }}
+                onClick={() =>
+                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+                }
                 className={`inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'dashboard' || adminPanelModalOpen
+                  activeView === 'dashboard'
                     ? 'text-[#2DD4BF] font-bold'
                     : 'text-[#5EEAD4]/85 hover:text-[#5EEAD4]'
                 }`}
@@ -844,16 +865,12 @@ export default function App() {
 
           {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
           <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-            {(canShowDashboard || isAdminAuthorized) && (
+            {canShowDashboard && (
               <button
                 type="button"
-                onClick={() => {
-                  if (canShowDashboard) {
-                    setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'));
-                  } else {
-                    setAdminPanelModalOpen(true);
-                  }
-                }}
+                onClick={() =>
+                  setActiveView((v) => (v === 'dashboard' ? 'showcase' : 'dashboard'))
+                }
                 className="md:hidden h-7 sm:h-9 px-1.5 sm:px-2.5 rounded-lg bg-[#2DD4BF]/12 border border-[#2DD4BF]/35 text-[#5EEAD4] text-[10px] sm:text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
               >
                 <LayoutDashboard className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
@@ -1103,7 +1120,11 @@ export default function App() {
                 onImportBackup={handleImportBackup}
                 onRefreshLibrary={refreshLibrary}
                 onAtomicDeleteAll={handleAtomicDeleteAll}
-                onAdminLogout={() => setAdminSessionUnlocked(false)}
+                onAdminLogout={() => {
+                  setAdminSessionUnlocked(false);
+                  setIsFirestoreAdmin(false);
+                  setActiveView('showcase');
+                }}
                 onNotify={notify}
               />
             </Suspense>
@@ -1564,25 +1585,8 @@ export default function App() {
             onOpenStudio={openEffectsStudio}
             onOpenDashboard={() => {
               setActivationModalOpen(false);
-              if (canShowDashboard) {
-                setActiveView('dashboard');
-              } else {
-                setAdminPanelModalOpen(true);
-              }
+              setActiveView('dashboard');
             }}
-            onNotify={notify}
-          />
-        </Suspense>
-      )}
-
-      {/* Admin Control Panel Modal (Codes, WhatsApp, Users & Admins) for Published/Showcase mode */}
-      {adminPanelModalOpen && (
-        <Suspense fallback={null}>
-          <AdminCodesModal
-            isOpen={adminPanelModalOpen}
-            lang={lang}
-            isDevMode={canShowDashboard}
-            onClose={() => setAdminPanelModalOpen(false)}
             onNotify={notify}
           />
         </Suspense>
@@ -1664,14 +1668,14 @@ export default function App() {
       </div>
       )}
 
-      {/* Local Dev-Only Exit Published Preview Helper (NEVER exists in real published builds because isTrueDevEnv is false) */}
-      {isTrueDevEnv && simulatePublished && (
+      {/* Exit Published Preview Helper */}
+      {(isTrueDevEnv || isAdminAuthorized) && simulatePublished && (
         <button
           type="button"
           onClick={() => setSimulatePublished(false)}
           className="fixed bottom-5 right-5 z-40 h-10 px-4 rounded-xl bg-[#0A101B]/95 border border-[#2DD4BF]/50 text-xs font-semibold text-[#5EEAD4] shadow-2xl hover:bg-[#10222A] transition-colors cursor-pointer"
         >
-          {isAr ? 'العودة لوضع التطوير (إظهار الداشبورد)' : 'Return to Dev Mode (Show Dashboard)'}
+          {isAr ? 'العودة لوضع الإدارة (إظهار لوحة التحكم)' : 'Return to Admin Mode (Show Dashboard)'}
         </button>
       )}
 

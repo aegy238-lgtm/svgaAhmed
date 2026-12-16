@@ -12,6 +12,7 @@ import type {
 } from '../types/gift';
 import {inferGiftFormat} from './media';
 import {readCachedLibrarySnapshot, saveCachedLibrarySnapshot} from './phoneCache';
+import {getAdminHeaders} from './studioActivationClient';
 
 const FALLBACK_CATEGORIES = createDefaultCategories();
 
@@ -281,6 +282,7 @@ export async function fetchLibrary(): Promise<LibraryData> {
     let res: Response;
     try {
       res = await fetch('/api/library', {
+        headers: getAdminHeaders(),
         signal: controller?.signal,
       });
     } finally {
@@ -425,6 +427,7 @@ export async function uploadGiftFile(params: {
 
   const res = await fetch('/api/gifts/upload', {
     method: 'POST',
+    headers: getAdminHeaders(),
     body: formData,
   });
   return parseJsonResponse<{message: string; gift: Gift}>(res);
@@ -444,7 +447,7 @@ export async function createGiftFromUrl(params: {
 }): Promise<{message: string; gift: Gift}> {
   const res = await fetch('/api/gifts/from-url', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(params),
   });
   return parseJsonResponse<{message: string; gift: Gift}>(res);
@@ -467,7 +470,7 @@ export async function createGiftsFromUrlsBatch(
 }> {
   const res = await fetch('/api/gifts/from-urls-batch', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({items}),
   });
   return parseJsonResponse(res);
@@ -481,6 +484,7 @@ export async function optimizeAllGifts(): Promise<{
 }> {
   const res = await fetch('/api/gifts/optimize-all', {
     method: 'POST',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }
@@ -495,6 +499,7 @@ export async function compressProject(): Promise<{
 }> {
   const res = await fetch('/api/project/compress', {
     method: 'POST',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }
@@ -505,7 +510,7 @@ export async function updateMediaConfig(cdnBaseUrl: string): Promise<{
 }> {
   const res = await fetch('/api/media-config', {
     method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({cdnBaseUrl}),
   });
   return parseJsonResponse(res);
@@ -523,6 +528,7 @@ export async function relinkGiftVideo(params: {
   }
   const res = await fetch(`/api/gifts/${encodeURIComponent(params.id)}/relink`, {
     method: 'POST',
+    headers: getAdminHeaders(),
     body: formData,
   });
   return parseJsonResponse<{message: string; gift: Gift}>(res);
@@ -534,7 +540,7 @@ export async function updateGift(
 ): Promise<{message: string; gift: Gift}> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(payload),
   });
   return parseJsonResponse<{message: string; gift: Gift}>(res);
@@ -543,6 +549,7 @@ export async function updateGift(
 export async function deleteGift(id: string): Promise<{message: string}> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse<{message: string}>(res);
 }
@@ -553,7 +560,7 @@ export async function atomicDeleteAllGifts(): Promise<{
 }> {
   const res = await fetch('/api/gifts', {
     method: 'DELETE',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({confirmPhrase: 'DELETE_ALL'}),
   });
   return parseJsonResponse<{message: string; deletedCount: number}>(res);
@@ -567,6 +574,7 @@ export async function mergeGiftToCode(id: string): Promise<{
 }> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}/merge`, {
     method: 'POST',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }
@@ -577,6 +585,7 @@ export async function unmergeGiftFromCode(id: string): Promise<{
 }> {
   const res = await fetch(`/api/gifts/${encodeURIComponent(id)}/merge`, {
     method: 'DELETE',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }
@@ -590,7 +599,7 @@ export async function mergeAllGiftsToCode(ids?: string[]): Promise<{
 }> {
   const res = await fetch('/api/gifts/merge-all', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(ids ? {ids} : {}),
   });
   return parseJsonResponse(res);
@@ -605,7 +614,7 @@ export async function createCategory(
 }> {
   const res = await fetch('/api/categories', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({name, nameEn}),
   });
   return parseJsonResponse(res);
@@ -618,7 +627,7 @@ export async function renameCategory(
 ): Promise<{message: string; category: Category}> {
   const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify({name, nameEn}),
   });
   return parseJsonResponse(res);
@@ -627,6 +636,7 @@ export async function renameCategory(
 export async function deleteCategory(id: string): Promise<{message: string}> {
   const res = await fetch(`/api/categories/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }
@@ -639,7 +649,7 @@ export async function importBackupJson(payload: unknown): Promise<{
 }> {
   const res = await fetch('/api/backup/import', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(payload),
   });
   return parseJsonResponse(res);
@@ -653,7 +663,7 @@ export async function createFolderLink(payload: {
 }): Promise<{message: string; folder: ResourceFolderLink}> {
   const res = await fetch('/api/folders', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(payload),
   });
   return parseJsonResponse(res);
@@ -670,7 +680,7 @@ export async function updateFolderLink(
 ): Promise<{message: string; folder: ResourceFolderLink}> {
   const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
     method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminHeaders({'Content-Type': 'application/json'}),
     body: JSON.stringify(payload),
   });
   return parseJsonResponse(res);
@@ -679,6 +689,7 @@ export async function updateFolderLink(
 export async function deleteFolderLink(id: string): Promise<{message: string}> {
   const res = await fetch(`/api/folders/${encodeURIComponent(id)}`, {
     method: 'DELETE',
+    headers: getAdminHeaders(),
   });
   return parseJsonResponse(res);
 }

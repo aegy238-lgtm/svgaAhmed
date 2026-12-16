@@ -49,7 +49,7 @@ import type {
 } from '../types/gift';
 import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
-import {clearInMemoryAdminToken} from '../utils/studioActivationClient';
+import {clearInMemoryAdminToken, getAdminHeaders} from '../utils/studioActivationClient';
 import {UsersAdminsPanel} from './admin/UsersAdminsPanel';
 import {AdminCodesPanel} from './studio/ActivationModals';
 
@@ -209,9 +209,26 @@ export function DevDashboard({
   const totalSavedPercent =
     totalOriginalBytes > 0 ? ((totalSavedBytes / totalOriginalBytes) * 100).toFixed(1) : '0.0';
 
-  const handleExportBackup = () => {
-    window.location.href = '/api/backup/export';
-    onNotify('info', isAr ? 'جاري تحميل النسخة الاحتياطية (JSON)' : 'Downloading library backup');
+  const handleExportBackup = async () => {
+    try {
+      onNotify('info', isAr ? 'جاري تحميل النسخة الاحتياطية (JSON)' : 'Downloading library backup');
+      const res = await fetch('/api/backup/export', {headers: getAdminHeaders()});
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as {error?: string};
+        throw new Error(err.error || 'تعذر تصدير النسخة الاحتياطية');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ahmed-gifts-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      onNotify('error', err instanceof Error ? err.message : 'تعذر تصدير النسخة الاحتياطية');
+    }
   };
 
   const handleImportFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -581,8 +598,8 @@ export function DevDashboard({
           <ShieldCheck className="w-4 h-4 text-[#2DD4BF] shrink-0" />
           <span>
             {isAr
-              ? 'لوحة التحكم الخاصة بالتطوير فقط — هذه اللوحة وأزرار الرفع والدمج تختفي تلقائياً ولا تظهر في النسخة المنشورة.'
-              : 'Development-Only Dashboard — hidden automatically and blocked in published/shared builds.'}
+              ? 'لوحة تحكم الإدارة الكاملة — متاحة لحساب المدير والأدمن المعيّنين فقط ومخفية تماماً عن الزوار والمستخدمين العاديين.'
+              : 'Full Admin Control Panel — accessible exclusively to Manager & appointed Admins, hidden from visitors.'}
           </span>
         </div>
 

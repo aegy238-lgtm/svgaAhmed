@@ -411,7 +411,7 @@ export async function resetLocalStudioActivation(): Promise<void> {
 // Admin Codes API (Token held strictly in JS memory)
 // ============================================================================
 
-function getAdminHeaders(extra?: Record<string, string>): Record<string, string> {
+export function getAdminHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = {
     'X-Requested-With': 'fetch',
     ...(extra || {}),
@@ -420,6 +420,10 @@ function getAdminHeaders(extra?: Record<string, string>): Record<string, string>
     headers.Authorization = `Bearer ${inMemoryAdminToken}`;
   }
   return headers;
+}
+
+export function getInMemoryAdminToken(): string | null {
+  return inMemoryAdminToken;
 }
 
 export function clearInMemoryAdminToken(): void {

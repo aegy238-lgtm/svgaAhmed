@@ -101,18 +101,30 @@ function isDevEnvironment(req: express.Request): boolean {
   return true;
 }
 
+const activationStore = new ActivationStore(STORAGE_DIR);
+
 function requireDevMode(
   req: express.Request,
   res: express.Response,
   next: express.NextFunction,
 ) {
-  if (!isDevEnvironment(req)) {
-    res.status(403).json({
-      error: 'لوحة التحكم متاحة فقط داخل مشروع التطوير وغير متاحة في النسخة المنشورة',
-    });
+  if (isDevEnvironment(req)) {
+    next();
     return;
   }
-  next();
+  const authHeader = req.headers.authorization;
+  const bearer =
+    typeof authHeader === 'string' && authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : undefined;
+  const queryToken = typeof req.query?.adminToken === 'string' ? req.query.adminToken : undefined;
+  if (activationStore.verifyAdminToken(bearer || queryToken)) {
+    next();
+    return;
+  }
+  res.status(403).json({
+    error: 'لوحة التحكم متاحة فقط لحساب المدير أو الأدمن المعيّن',
+  });
 }
 
 function sanitizeCoverTime(input: unknown): number | undefined {
@@ -1071,7 +1083,6 @@ async function startServer() {
   const httpServer = http.createServer(app);
   app.use(express.json({limit: '10mb'}));
 
-  const activationStore = new ActivationStore(STORAGE_DIR);
   const LICENSE_COOKIE_NAME = 'ahmed_studio_license';
 
   function parseCookies(req: express.Request): Record<string, string> {
@@ -2594,7 +2605,9 @@ async function startServer() {
 
   // GET full library (RAM-cached + ETag 304 + pre-gzipped for sub-millisecond delivery)
   app.get('/api/library', (req, res) => {
-    const isDev = isDevEnvironment(req);
+    const bearer = extractBearerToken(req);
+    const isAdminReq = activationStore.verifyAdminToken(bearer);
+    const isDev = isDevEnvironment(req) || isAdminReq;
     const cached = getCachedLibraryHttpPayload(isDev);
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader('ETag', cached.etag);
