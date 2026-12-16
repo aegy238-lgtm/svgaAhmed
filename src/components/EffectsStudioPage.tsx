@@ -2847,6 +2847,7 @@ export function EffectsStudioPage({
         isOpen={activationModalOpen}
         lang={lang}
         whatsappPhone={license.whatsappPhone}
+        activeLicense={license}
         onClose={() => {
           pendingLicenseActionRef.current = null;
           setActivationModalOpen(false);
@@ -2861,6 +2862,17 @@ export function EffectsStudioPage({
           } else if (pending?.type === 'export-svga') {
             performSvgaDownload(pending.bytes, pending.suggestedName);
           }
+        }}
+        onSignedOut={() => {
+          setLicense((prev) => ({
+            ...prev,
+            activated: false,
+            permanent: false,
+            plan: undefined,
+            expiresAt: null,
+            codeMask: undefined,
+            licenseToken: null,
+          }));
         }}
         onNotify={onNotify}
       />

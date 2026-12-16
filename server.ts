@@ -2103,8 +2103,17 @@ async function startServer() {
       return;
     }
     const rawCode = typeof req.body?.code === 'string' ? req.body.code : '';
+    const firebaseIdToken =
+      typeof req.body?.firebaseIdToken === 'string' ? req.body.firebaseIdToken.trim() : '';
+    const verifiedUser = firebaseIdToken
+      ? await activationStore.verifyFirebaseUserToken(firebaseIdToken)
+      : {ok: false};
     const existing = resolveStudioLicenseFromReq(req)?.token ?? null;
-    const result = await activationStore.redeemCodeAsync(rawCode, existing);
+    const result = await activationStore.redeemCodeAsync(
+      rawCode,
+      existing,
+      verifiedUser.ok ? verifiedUser.uid ?? null : null,
+    );
     if (!result.ok || !result.licenseToken || !result.payload) {
       res.status(400).json({error: result.error || 'كود التفعيل غير صالح'});
       return;
@@ -2118,6 +2127,7 @@ async function startServer() {
       codeMask: maskCode(result.payload.code),
       licenseToken: result.licenseToken,
       record: result.record,
+      reissuedForOwner: Boolean(result.reissuedForOwner),
     });
   });
 

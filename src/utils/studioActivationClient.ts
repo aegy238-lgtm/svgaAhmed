@@ -39,6 +39,35 @@ export interface StudioAdminCodeRecord {
   expiresAt: string | null;
   redeemedAt: string | null;
   lastUsedAt: string | null;
+  redeemedByUid?: string | null;
+  redeemedByEmail?: string | null;
+  syncedToFirestore?: boolean;
+}
+
+function formatFirestoreSyncError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: string;
+      authInfo?: {email?: string | null; emailVerified?: boolean | null; userId?: string | null};
+    };
+    const msg = (parsed.error || raw).toLowerCase();
+    if (!parsed.authInfo?.userId) {
+      return 'لم يتم تسجيل الدخول بحساب Firebase الخاص بالإدارة لحفظ الكود سحابياً';
+    }
+    if (parsed.authInfo?.emailVerified === false) {
+      return 'يجب تأكيد بريد حساب الإدارة (hhghjfhjdgkxzz@gmail.com) لحفظ الأكواد في قاعدة البيانات';
+    }
+    if (msg.includes('permission') || msg.includes('insufficient')) {
+      return 'صلاحيات Firestore رفضت الكتابة — تأكد من تسجيل الدخول بحساب الإدارة المؤكّد ونشر قواعد الأمان';
+    }
+    return parsed.error || raw;
+  } catch {
+    if (raw.toLowerCase().includes('permission')) {
+      return 'صلاحيات Firestore رفضت الحفظ — تأكد من حساب الإدارة المؤكّد';
+    }
+    return raw || 'تعذر المزامنة مع Firebase';
+  }
 }
 
 export interface StudioAdminStatus {
@@ -151,20 +180,26 @@ export async function redeemStudioActivationCode(
     firestoreRecord = null;
   }
 
+  const isOwnerRestore = Boolean(
+    firestoreRecord && user?.uid && firestoreRecord.redeemedByUid === user.uid,
+  );
+
   if (firestoreRecord) {
     if (firestoreRecord.revoked) {
       throw new Error('تم تعطيل هذا الكود من قبل الإدارة');
     }
-    if (firestoreRecord.uses >= firestoreRecord.maxUses) {
+    if (!isOwnerRestore && firestoreRecord.uses >= firestoreRecord.maxUses) {
       throw new Error('تم استخدام هذا الكود بالفعل على جهاز آخر');
     }
   }
+
+  const firebaseIdToken = user ? await user.getIdToken().catch(() => undefined) : undefined;
 
   const res = await fetch('/api/studio/activation/redeem', {
     method: 'POST',
     credentials: 'include',
     headers: getStudioAuthHeaders({'Content-Type': 'application/json'}),
-    body: JSON.stringify({code: normalized, firestoreRecord}),
+    body: JSON.stringify({code: normalized, firebaseIdToken}),
   });
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
@@ -175,17 +210,18 @@ export async function redeemStudioActivationCode(
     codeMask?: string;
     licenseToken?: string;
     record?: StudioAdminCodeRecord;
+    reissuedForOwner?: boolean;
   };
   if (!res.ok || !data.activated || !data.licenseToken) {
     throw new Error(data.error || 'تعذر تفعيل الكود');
   }
 
-  if (firestoreRecord || data.record) {
+  if (firestoreRecord && !isOwnerRestore && !data.reissuedForOwner) {
     const nowIso = new Date().toISOString();
-    const base = data.record || firestoreRecord!;
-    const nextUses = firestoreRecord ? Math.max(base.uses, firestoreRecord.uses + 1) : base.uses;
-    void redeemActivationCodeInFirestore(normalized, {
-      uses: Math.min(base.maxUses, nextUses),
+    const base = data.record || firestoreRecord;
+    const nextUses = Math.min(firestoreRecord.maxUses, firestoreRecord.uses + 1);
+    await redeemActivationCodeInFirestore(normalized, {
+      uses: nextUses,
       redeemedAt: base.redeemedAt || nowIso,
       lastUsedAt: nowIso,
       expiresAt: data.expiresAt ?? base.expiresAt ?? null,
@@ -195,7 +231,7 @@ export async function redeemStudioActivationCode(
   }
 
   if (user) {
-    void saveUserSubscriptionInFirestore(user, {
+    await saveUserSubscriptionInFirestore(user, {
       activeCode: normalized,
       plan: data.plan === 'monthly' ? 'monthly' : 'permanent',
       expiresAt: data.expiresAt ?? null,
@@ -225,14 +261,16 @@ export async function restoreUserSubscriptionFromFirestore(
         return null;
       }
     }
-    const existing = await fetchStudioActivationStatus();
-    if (existing.activated) {
-      return existing;
-    }
-    // Check if the activation code still exists and isn't revoked before auto-re-issuing local license
     const codeRec = await fetchActivationCodeFromFirestore(profile.activeCode).catch(() => null);
     if (codeRec && codeRec.revoked) {
       return null;
+    }
+    const existing = await fetchStudioActivationStatus();
+    const parts = profile.activeCode.trim().toUpperCase().split('-');
+    const expectedMask =
+      parts.length >= 4 ? `${parts[0]}-${parts[1]}-****-${parts[parts.length - 1]}` : '';
+    if (existing.activated && expectedMask && existing.codeMask === expectedMask) {
+      return existing;
     }
     return await redeemStudioActivationCode(profile.activeCode, user).catch(() => null);
   } catch {
@@ -373,7 +411,9 @@ export async function updateStudioAdminPasscode(passcode: string): Promise<strin
   return data.message || 'تم تحديث كلمة المرور';
 }
 
-export async function updateStudioAdminWhatsapp(phone: string): Promise<{whatsappPhone: string; message: string}> {
+export async function updateStudioAdminWhatsapp(
+  phone: string,
+): Promise<{whatsappPhone: string; message: string; syncedToFirestore: boolean; syncError?: string}> {
   const res = await fetch('/api/studio/admin/whatsapp', {
     method: 'POST',
     headers: getAdminHeaders({'Content-Type': 'application/json'}),
@@ -387,11 +427,21 @@ export async function updateStudioAdminWhatsapp(phone: string): Promise<{whatsap
   if (!res.ok || !data.whatsappPhone) {
     throw new Error(data.error || 'تعذر حفظ رقم الواتساب');
   }
-  void saveStudioConfigToFirestore({whatsappPhone: data.whatsappPhone}).catch(() => {});
-  return {
-    whatsappPhone: data.whatsappPhone,
-    message: data.message || 'تم تحديث رقم الواتساب',
-  };
+  try {
+    await saveStudioConfigToFirestore({whatsappPhone: data.whatsappPhone});
+    return {
+      whatsappPhone: data.whatsappPhone,
+      message: data.message || 'تم تحديث رقم الواتساب',
+      syncedToFirestore: true,
+    };
+  } catch (err) {
+    return {
+      whatsappPhone: data.whatsappPhone,
+      message: data.message || 'تم تحديث رقم الواتساب محلياً',
+      syncedToFirestore: false,
+      syncError: formatFirestoreSyncError(err),
+    };
+  }
 }
 
 export async function listStudioAdminCodes(): Promise<StudioAdminCodeRecord[]> {
@@ -408,31 +458,29 @@ export async function listStudioAdminCodes(): Promise<StudioAdminCodeRecord[]> {
   const serverCodes = Array.isArray(data.codes) ? data.codes : [];
   try {
     const remoteCodes = await listActivationCodesFromFirestore();
-    if (remoteCodes.length > 0) {
-      const byCode = new Map<string, StudioAdminCodeRecord>();
-      for (const r of remoteCodes) {
-        byCode.set(r.code, r);
-      }
-      for (const s of serverCodes) {
-        if (!byCode.has(s.code)) {
-          byCode.set(s.code, s);
-        }
-      }
-      return Array.from(byCode.values()).sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
+    const byCode = new Map<string, StudioAdminCodeRecord>();
+    for (const r of remoteCodes) {
+      byCode.set(r.code, {...r, syncedToFirestore: true});
     }
+    for (const s of serverCodes) {
+      if (!byCode.has(s.code)) {
+        byCode.set(s.code, {...s, syncedToFirestore: false});
+      }
+    }
+    return Array.from(byCode.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+    );
   } catch {
     // Fallback cleanly to server codes if Firestore rules deny list
+    return serverCodes.map((s) => ({...s, syncedToFirestore: undefined}));
   }
-  return serverCodes;
 }
 
 export async function createStudioAdminCode(params: {
   plan?: ActivationPlan;
   note?: string;
   maxUses?: number;
-}): Promise<StudioAdminCodeRecord> {
+}): Promise<{record: StudioAdminCodeRecord; syncedToFirestore: boolean; syncError?: string}> {
   const res = await fetch('/api/studio/admin/codes', {
     method: 'POST',
     headers: getAdminHeaders({'Content-Type': 'application/json'}),
@@ -445,15 +493,46 @@ export async function createStudioAdminCode(params: {
   if (!res.ok || !data.record) {
     throw new Error(data.error || 'تعذر إنشاء الكود');
   }
-  void saveActivationCodeToFirestore(data.record).catch(() => {});
-  return data.record;
+  try {
+    await saveActivationCodeToFirestore(data.record);
+    return {
+      record: {...data.record, syncedToFirestore: true},
+      syncedToFirestore: true,
+    };
+  } catch (err) {
+    return {
+      record: {...data.record, syncedToFirestore: false},
+      syncedToFirestore: false,
+      syncError: formatFirestoreSyncError(err),
+    };
+  }
+}
+
+export async function syncCodesToFirestore(
+  records: StudioAdminCodeRecord[],
+): Promise<{syncedCodes: string[]; failedCount: number; syncError?: string}> {
+  const syncedCodes: string[] = [];
+  let failedCount = 0;
+  let lastError: string | undefined;
+
+  for (const rec of records) {
+    try {
+      await saveActivationCodeToFirestore(rec);
+      syncedCodes.push(rec.code);
+    } catch (err) {
+      failedCount += 1;
+      lastError = formatFirestoreSyncError(err);
+    }
+  }
+
+  return {syncedCodes, failedCount, syncError: lastError};
 }
 
 export async function toggleStudioAdminCodeRevoked(
   id: string,
   revoked: boolean,
   code?: string,
-): Promise<void> {
+): Promise<{syncedToFirestore: boolean; syncError?: string}> {
   const res = await fetch(`/api/studio/admin/codes/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: getAdminHeaders({'Content-Type': 'application/json'}),
@@ -464,11 +543,20 @@ export async function toggleStudioAdminCodeRevoked(
     throw new Error(data.error || 'تعذر تحديث حالة الكود');
   }
   if (code) {
-    void toggleActivationCodeRevokedInFirestore(code, revoked).catch(() => {});
+    try {
+      await toggleActivationCodeRevokedInFirestore(code, revoked);
+      return {syncedToFirestore: true};
+    } catch (err) {
+      return {syncedToFirestore: false, syncError: formatFirestoreSyncError(err)};
+    }
   }
+  return {syncedToFirestore: true};
 }
 
-export async function deleteStudioAdminCode(id: string, code?: string): Promise<void> {
+export async function deleteStudioAdminCode(
+  id: string,
+  code?: string,
+): Promise<{syncedToFirestore: boolean; syncError?: string}> {
   const res = await fetch(`/api/studio/admin/codes/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     headers: getAdminHeaders(),
@@ -478,6 +566,12 @@ export async function deleteStudioAdminCode(id: string, code?: string): Promise<
     throw new Error(data.error || 'تعذر حذف الكود');
   }
   if (code) {
-    void deleteActivationCodeFromFirestore(code).catch(() => {});
+    try {
+      await deleteActivationCodeFromFirestore(code);
+      return {syncedToFirestore: true};
+    } catch (err) {
+      return {syncedToFirestore: false, syncError: formatFirestoreSyncError(err)};
+    }
   }
+  return {syncedToFirestore: true};
 }

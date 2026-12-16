@@ -17,6 +17,8 @@ export interface ActivationCodeRecord {
   expiresAt: string | null;
   redeemedAt: string | null;
   lastUsedAt: string | null;
+  redeemedByUid?: string | null;
+  redeemedByEmail?: string | null;
 }
 
 export interface StudioLicensePayload {
@@ -382,12 +384,14 @@ export class ActivationStore {
     rawCode: string,
     existingLicenseToken?: string | null,
     externalRecord?: ActivationCodeRecord | null,
+    verifiedUid?: string | null,
   ): {
     ok: boolean;
     error?: string;
     licenseToken?: string;
     payload?: StudioLicensePayload;
     record?: ActivationCodeRecord;
+    reissuedForOwner?: boolean;
   } {
     const code = this.normalizeCode(rawCode);
     if (!/^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(code)) {
@@ -400,6 +404,7 @@ export class ActivationStore {
         ok: true,
         licenseToken: existingLicenseToken || undefined,
         payload: existingValid,
+        reissuedForOwner: true,
       };
     }
 
@@ -414,12 +419,17 @@ export class ActivationStore {
         maxUses: Math.max(1, Number(externalRecord.maxUses) || 1),
         uses: Math.max(0, Number(externalRecord.uses) || 0),
         revoked: Boolean(externalRecord.revoked),
+        redeemedByUid: externalRecord.redeemedByUid ?? null,
+        redeemedByEmail: externalRecord.redeemedByEmail ?? null,
       };
       this.state.codes.unshift(record);
     } else if (record && externalRecord && externalRecord.code === code) {
       record.revoked = externalRecord.revoked;
       record.uses = Math.max(record.uses, Number(externalRecord.uses) || 0);
       if (externalRecord.expiresAt) record.expiresAt = externalRecord.expiresAt;
+      if (externalRecord.redeemedAt && !record.redeemedAt) record.redeemedAt = externalRecord.redeemedAt;
+      if (externalRecord.redeemedByUid) record.redeemedByUid = externalRecord.redeemedByUid;
+      if (externalRecord.redeemedByEmail) record.redeemedByEmail = externalRecord.redeemedByEmail;
     }
 
     // If the code isn't in local JSON (e.g. generated on another container with same ACTIVATION_SECRET),
@@ -441,6 +451,8 @@ export class ActivationStore {
         expiresAt: null,
         redeemedAt: null,
         lastUsedAt: null,
+        redeemedByUid: null,
+        redeemedByEmail: null,
       };
       this.state.codes.unshift(record);
     }
@@ -449,12 +461,16 @@ export class ActivationStore {
       return {ok: false, error: 'تم تعطيل هذا الكود من قبل الإدارة'};
     }
 
-    if (record.uses >= record.maxUses) {
+    const now = Date.now();
+    const isPermanent = record.plan !== 'monthly';
+    const isReturningOwner = Boolean(
+      verifiedUid && record.redeemedByUid && record.redeemedByUid === verifiedUid,
+    );
+
+    if (!isReturningOwner && record.uses >= record.maxUses) {
       return {ok: false, error: 'تم استخدام هذا الكود بالفعل على جهاز آخر'};
     }
 
-    const now = Date.now();
-    const isPermanent = record.plan !== 'monthly';
     if (!record.redeemedAt) {
       record.redeemedAt = new Date(now).toISOString();
       if (!isPermanent && !record.expiresAt) {
@@ -466,7 +482,12 @@ export class ActivationStore {
       return {ok: false, error: 'انتهت صلاحية كود الاشتراك الشهري'};
     }
 
-    record.uses += 1;
+    if (!isReturningOwner) {
+      record.uses += 1;
+      if (verifiedUid && !record.redeemedByUid) {
+        record.redeemedByUid = verifiedUid;
+      }
+    }
     record.lastUsedAt = new Date(now).toISOString();
     this.persistState();
 
@@ -484,6 +505,7 @@ export class ActivationStore {
       licenseToken: this.signLicense(payload),
       payload,
       record,
+      reissuedForOwner: isReturningOwner,
     };
   }
 
@@ -541,6 +563,8 @@ export class ActivationStore {
         expiresAt: this.parseFirestoreString(f.expiresAt),
         redeemedAt: this.parseFirestoreString(f.redeemedAt),
         lastUsedAt: this.parseFirestoreString(f.lastUsedAt),
+        redeemedByUid: this.parseFirestoreString(f.redeemedByUid),
+        redeemedByEmail: this.parseFirestoreString(f.redeemedByEmail),
       };
     } catch {
       return null;
@@ -574,18 +598,50 @@ export class ActivationStore {
     return this.getWhatsappPhone();
   }
 
+  async verifyFirebaseUserToken(
+    idToken: string,
+  ): Promise<{ok: boolean; uid?: string; email?: string}> {
+    if (!idToken || idToken.length < 40) {
+      return {ok: false};
+    }
+    try {
+      const res = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${FIREBASE_WEB_API_KEY}`,
+        {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({idToken}),
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      if (!res.ok) return {ok: false};
+      const data = (await res.json()) as {
+        users?: Array<{localId?: string; email?: string; disabled?: boolean}>;
+      };
+      const user = data.users?.[0];
+      if (!user || user.disabled || !user.localId) {
+        return {ok: false};
+      }
+      return {ok: true, uid: user.localId, email: user.email};
+    } catch {
+      return {ok: false};
+    }
+  }
+
   async redeemCodeAsync(
     rawCode: string,
     existingLicenseToken?: string | null,
+    verifiedUid?: string | null,
   ): Promise<{
     ok: boolean;
     error?: string;
     licenseToken?: string;
     payload?: StudioLicensePayload;
     record?: ActivationCodeRecord;
+    reissuedForOwner?: boolean;
   }> {
     const fsRecord = await this.lookupCodeInFirestore(rawCode);
-    return this.redeemCode(rawCode, existingLicenseToken, fsRecord);
+    return this.redeemCode(rawCode, existingLicenseToken, fsRecord, verifiedUid);
   }
 
   async verifyFirebaseAdminIdToken(

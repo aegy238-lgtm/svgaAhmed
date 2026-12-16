@@ -1,10 +1,12 @@
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Crown,
   FolderDown,
   Gift as GiftIcon,
   Globe,
+  KeyRound,
   Layers,
   LayoutDashboard,
   Menu,
@@ -47,6 +49,9 @@ const UploadModal = lazy(() =>
 const ConfirmDeleteModal = lazy(() =>
   import('./components/ConfirmDeleteModal').then((m) => ({default: m.ConfirmDeleteModal})),
 );
+const ActivationGateModal = lazy(() =>
+  import('./components/studio/ActivationModals').then((m) => ({default: m.ActivationGateModal})),
+);
 import type {
   AppLanguage,
   DurationFilter,
@@ -81,8 +86,11 @@ import {
   probeStreamProxySupport,
 } from './utils/phoneCache';
 import {
+  fetchStudioActivationStatus,
   isInMemoryAdminAuthenticated,
   redeemStudioActivationCode,
+  restoreUserSubscriptionFromFirestore,
+  type StudioLicenseState,
 } from './utils/studioActivationClient';
 import {
   pauseOtherWarmVideos,
@@ -138,6 +146,15 @@ export default function App() {
     'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes'
   >('gifts');
   const [studioLicenseVersion, setStudioLicenseVersion] = useState(0);
+  const [studioLicense, setStudioLicense] = useState<StudioLicenseState>({
+    checked: false,
+    activated: false,
+    permanent: false,
+    expiresAt: null,
+    licenseToken: null,
+  });
+  const [activationModalOpen, setActivationModalOpen] = useState(false);
+  const [pendingCodeFromUrl, setPendingCodeFromUrl] = useState('');
 
   // Phone Lightbox Carousel State
   const [lightboxList, setLightboxList] = useState<Gift[]>([]);
@@ -160,9 +177,27 @@ export default function App() {
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((user) => {
       setFirebaseUser(user);
+      if (user) {
+        void restoreUserSubscriptionFromFirestore(user).then((restored) => {
+          if (restored?.activated) {
+            setStudioLicense(restored);
+            setStudioLicenseVersion((v) => v + 1);
+          }
+        });
+      }
     });
     return unsub;
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    void fetchStudioActivationStatus().then((st) => {
+      if (active) setStudioLicense(st);
+    });
+    return () => {
+      active = false;
+    };
+  }, [studioLicenseVersion]);
 
   const isAdminAuthorized =
     isFirebaseAdminUser(firebaseUser) ||
@@ -326,9 +361,16 @@ export default function App() {
     const cleanUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', cleanUrl);
 
+    if (!auth.currentUser) {
+      setPendingCodeFromUrl(codeParam);
+      setActivationModalOpen(true);
+      return;
+    }
+
     setActiveView('effects-studio');
     void redeemStudioActivationCode(codeParam, auth.currentUser)
       .then((res) => {
+        setStudioLicense(res);
         setStudioLicenseVersion((v) => v + 1);
         notify(
           'success',
@@ -343,6 +385,8 @@ export default function App() {
         );
       })
       .catch((err) => {
+        setPendingCodeFromUrl(codeParam);
+        setActivationModalOpen(true);
         notify(
           'error',
           isAr ? 'تعذر تفعيل الكود من الرابط' : 'Failed to activate code from link',
@@ -792,6 +836,44 @@ export default function App() {
                 <span>{isAr ? 'تحكم' : 'Dev'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => setActivationModalOpen(true)}
+              className={`h-7 sm:h-9 px-2 sm:px-3 rounded-lg border inline-flex items-center gap-1 sm:gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                studioLicense.activated
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-500/40 text-emerald-300'
+                  : 'bg-amber-500/12 hover:bg-amber-500/22 border-amber-500/35 text-amber-200'
+              }`}
+              title={
+                studioLicense.activated
+                  ? isAr
+                    ? 'اشتراكك مفعّل — عرض التفاصيل'
+                    : 'Active Subscription'
+                  : isAr
+                    ? 'تسجيل الدخول أو تفعيل الاشتراك بالكود'
+                    : 'Sign In or Activate Subscription Code'
+              }
+            >
+              {studioLicense.activated ? (
+                <CheckCircle2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <KeyRound className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-amber-400 shrink-0" />
+              )}
+              <span className="text-[10px] sm:text-xs font-semibold">
+                {studioLicense.activated
+                  ? isAr
+                    ? 'مفعّل'
+                    : 'Active'
+                  : firebaseUser
+                    ? isAr
+                      ? 'تفعيل الكود'
+                      : 'Activate'
+                    : isAr
+                      ? 'دخول / تفعيل'
+                      : 'Sign In'}
+              </span>
+            </button>
 
             <button
               type="button"
@@ -1419,6 +1501,43 @@ export default function App() {
             isDeleting={isDeleting}
             onCancel={() => setDeleteTarget(null)}
             onConfirm={handleConfirmDelete}
+          />
+        </Suspense>
+      )}
+
+      {/* Customer Account & Activation Code Modal (accessible from Showcase) */}
+      {activationModalOpen && (
+        <Suspense fallback={null}>
+          <ActivationGateModal
+            isOpen={activationModalOpen}
+            lang={lang}
+            whatsappPhone={studioLicense.whatsappPhone}
+            initialCode={pendingCodeFromUrl}
+            activeLicense={studioLicense}
+            onClose={() => {
+              setActivationModalOpen(false);
+              setPendingCodeFromUrl('');
+            }}
+            onActivated={(nextLicense) => {
+              setStudioLicense(nextLicense);
+              setStudioLicenseVersion((v) => v + 1);
+              setPendingCodeFromUrl('');
+              setActivationModalOpen(false);
+            }}
+            onSignedOut={() => {
+              setStudioLicense((prev) => ({
+                ...prev,
+                activated: false,
+                permanent: false,
+                plan: undefined,
+                expiresAt: null,
+                codeMask: undefined,
+                licenseToken: null,
+              }));
+              setStudioLicenseVersion((v) => v + 1);
+            }}
+            onOpenStudio={openEffectsStudio}
+            onNotify={notify}
           />
         </Suspense>
       )}

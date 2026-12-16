@@ -1,9 +1,13 @@
 import type {User} from 'firebase/auth';
 import {
+  AlertTriangle,
   Ban,
   Check,
+  CheckCircle2,
+  Cloud,
   Copy,
   KeyRound,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -11,6 +15,7 @@ import {
   MessageCircle,
   Pencil,
   Plus,
+  RefreshCw,
   RotateCcw,
   Send,
   ShieldCheck,
@@ -25,6 +30,8 @@ import {
   auth,
   isFirebaseAdminUser,
   onFirebaseAuthStateChanged,
+  refreshFirebaseUser,
+  resendFirebaseVerification,
   signOutFirebase,
 } from '../../firebase';
 import type {AppLanguage} from '../../types/gift';
@@ -43,10 +50,12 @@ import {
   loginStudioAdminWithFirebaseToken,
   obtainDevAdminSession,
   redeemStudioActivationCode,
+  resetLocalStudioActivation,
   restoreUserSubscriptionFromFirestore,
   type StudioAdminCodeRecord,
   type StudioAdminStatus,
   type StudioLicenseState,
+  syncCodesToFirestore,
   toggleStudioAdminCodeRevoked,
   updateStudioAdminWhatsapp,
 } from '../../utils/studioActivationClient';
@@ -58,8 +67,12 @@ interface ActivationGateModalProps {
   isOpen: boolean;
   lang: AppLanguage;
   whatsappPhone?: string;
+  initialCode?: string;
+  activeLicense?: StudioLicenseState | null;
   onClose: () => void;
   onActivated: (license: StudioLicenseState) => void;
+  onSignedOut?: () => void;
+  onOpenStudio?: () => void;
   onNotify: (type: 'success' | 'error' | 'info', title: string, description?: string) => void;
 }
 
@@ -67,8 +80,12 @@ export function ActivationGateModal({
   isOpen,
   lang,
   whatsappPhone,
+  initialCode,
+  activeLicense,
   onClose,
   onActivated,
+  onSignedOut,
+  onOpenStudio,
   onNotify,
 }: ActivationGateModalProps) {
   const isAr = lang === 'ar';
@@ -80,6 +97,7 @@ export function ActivationGateModal({
   const [requestRef, setRequestRef] = useState('');
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
   const [checkingSavedSub, setCheckingSavedSub] = useState(false);
+  const [enteringAnotherCode, setEnteringAnotherCode] = useState(false);
   const lastAutoTriedRef = useRef<string>('');
 
   const ownerPhone = (whatsappPhone || DEFAULT_OWNER_WHATSAPP).replace(/[^0-9]/g, '') || DEFAULT_OWNER_WHATSAPP;
@@ -94,15 +112,19 @@ export function ActivationGateModal({
   useEffect(() => {
     if (!isOpen) {
       setErrorMsg(null);
+      setEnteringAnotherCode(false);
       lastAutoTriedRef.current = '';
     } else {
       const rand = Math.random().toString(36).slice(2, 6).toUpperCase();
       setRequestRef(`REQ-${rand}`);
+      if (initialCode && !code) {
+        setCode(initialCode.trim().toUpperCase());
+      }
       if (firebaseUser?.displayName && !customerName) {
         setCustomerName(firebaseUser.displayName);
       }
     }
-  }, [isOpen, firebaseUser?.displayName]);
+  }, [isOpen, firebaseUser?.displayName, initialCode]);
 
   // If the signed-in user already has an active subscription in Firestore, restore it automatically
   useEffect(() => {
@@ -111,7 +133,7 @@ export function ActivationGateModal({
     setCheckingSavedSub(true);
     void restoreUserSubscriptionFromFirestore(firebaseUser)
       .then((restored) => {
-        if (active && restored?.activated) {
+        if (active && restored?.activated && !activeLicense?.activated) {
           onNotify(
             'success',
             isAr ? 'تمت استعادة اشتراكك المرتبط بالحساب' : 'Account subscription restored',
@@ -281,11 +303,15 @@ export function ActivationGateModal({
                 </div>
                 <button
                   type="button"
-                  onClick={() => void signOutFirebase()}
+                  onClick={async () => {
+                    await signOutFirebase();
+                    await resetLocalStudioActivation();
+                    onSignedOut?.();
+                  }}
                   className="h-7 px-2.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-[11px] text-slate-300 inline-flex items-center gap-1 shrink-0 cursor-pointer"
                 >
                   <LogOut className="w-3 h-3" />
-                  <span>{isAr ? 'تبديل' : 'Switch'}</span>
+                  <span>{isAr ? 'خروج / تبديل' : 'Sign Out'}</span>
                 </button>
               </div>
 
@@ -298,6 +324,59 @@ export function ActivationGateModal({
                 </div>
               )}
 
+              {activeLicense?.activated && !enteringAnotherCode ? (
+                <div className="rounded-2xl bg-[#061812] border border-emerald-500/35 p-4 space-y-3">
+                  <div className="flex items-center gap-2 text-emerald-300">
+                    <CheckCircle2 className="w-5 h-5 shrink-0" />
+                    <div>
+                      <p className="text-sm font-bold text-white">
+                        {isAr ? 'اشتراكك مفعّل بنجاح' : 'Your Subscription is Active'}
+                      </p>
+                      <p className="text-[11px] text-emerald-300/90">
+                        {activeLicense.permanent
+                          ? isAr
+                            ? 'تفعيل دائم (مدى الحياة) مرتبط بحسابك'
+                            : 'Permanent (Lifetime) access bound to your account'
+                          : isAr
+                            ? 'اشتراك شهري نشط (30 يوم)'
+                            : 'Active Monthly Plan (30 Days)'}
+                      </p>
+                    </div>
+                  </div>
+
+                  {activeLicense.codeMask && (
+                    <div className="rounded-xl bg-[#05080F] border border-white/[0.08] px-3 py-2 flex items-center justify-between text-xs">
+                      <span className="text-slate-400">{isAr ? 'الكود المفعّل:' : 'Code:'}</span>
+                      <span className="font-code text-[#5EEAD4]" dir="ltr">
+                        {activeLicense.codeMask}
+                      </span>
+                    </div>
+                  )}
+
+                  {onOpenStudio && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStudio();
+                      }}
+                      className="w-full h-11 rounded-xl accent-gradient-bg text-[#04120F] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Layers className="w-4 h-4" />
+                      <span>{isAr ? 'فتح عارض الصيغ والتحويل' : 'Open Effects Studio'}</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setEnteringAnotherCode(true)}
+                    className="w-full h-9 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-semibold text-slate-300 cursor-pointer"
+                  >
+                    {isAr ? 'تفعيل كود آخر' : 'Activate Another Code'}
+                  </button>
+                </div>
+              ) : (
+              <>
               {/* Code Redemption Form */}
               <form
                 onSubmit={(e: FormEvent) => {
@@ -428,6 +507,8 @@ export function ActivationGateModal({
                 : 'Opens a direct WhatsApp chat with support to receive your activation code.'}
             </p>
           </div>
+              </>
+              )}
             </>
           )}
         </div>
@@ -467,6 +548,15 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   const [savingWhatsapp, setSavingWhatsapp] = useState(false);
   const [adminUser, setAdminUser] = useState<User | null>(() => auth.currentUser);
   const [showLegacyPasscode, setShowLegacyPasscode] = useState(false);
+  const [syncingCloud, setSyncingCloud] = useState(false);
+  const [cloudAuthOpen, setCloudAuthOpen] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState(false);
+
+  const isFirebaseVerifiedAdmin = isFirebaseAdminUser(adminUser) && Boolean(adminUser?.emailVerified);
+  const unsyncedCodes = useMemo(
+    () => codes.filter((c) => c.syncedToFirestore === false),
+    [codes],
+  );
 
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((u) => {
@@ -569,26 +659,65 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
     if (creating) return;
     setCreating(true);
     try {
-      const rec = await createStudioAdminCode({
+      const res = await createStudioAdminCode({
         plan,
         note: note.trim() || undefined,
         maxUses,
       });
-      setCodes((prev) => [rec, ...prev]);
-      setLatestCreated(rec);
+      setCodes((prev) => [res.record, ...prev]);
+      setLatestCreated(res.record);
       setNote('');
-      await copyToClipboard(rec.code);
-      setCopiedId(rec.id);
+      await copyToClipboard(res.record.code);
+      setCopiedId(res.record.id);
       window.setTimeout(() => setCopiedId(null), 2000);
-      onNotify(
-        'success',
-        isAr ? 'تم إنشاء ونسخ كود التفعيل' : 'Activation Code Created & Copied',
-        rec.code,
-      );
+      if (res.syncedToFirestore) {
+        onNotify(
+          'success',
+          isAr ? 'تم إنشاء الكود وحفظه في قاعدة البيانات ونسخه' : 'Code Created, Synced & Copied',
+          res.record.code,
+        );
+      } else {
+        onNotify(
+          'info',
+          isAr
+            ? `تم إنشاء الكود (${res.record.code}) محلياً فقط — لم يُحفظ في Firebase`
+            : `Code created locally only: ${res.record.code}`,
+          res.syncError,
+        );
+      }
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'تعذر إنشاء الكود');
     } finally {
       setCreating(false);
+    }
+  };
+
+  const handleSyncToCloud = async (targets: StudioAdminCodeRecord[]) => {
+    if (syncingCloud || targets.length === 0) return;
+    setSyncingCloud(true);
+    try {
+      const res = await syncCodesToFirestore(targets);
+      if (res.syncedCodes.length > 0) {
+        const syncedSet = new Set(res.syncedCodes);
+        setCodes((prev) =>
+          prev.map((c) => (syncedSet.has(c.code) ? {...c, syncedToFirestore: true} : c)),
+        );
+        onNotify(
+          'success',
+          isAr
+            ? `تم حفظ ${res.syncedCodes.length} كود في قاعدة بيانات Firebase`
+            : `Synced ${res.syncedCodes.length} code(s) to Firebase`,
+        );
+      }
+      if (res.failedCount > 0) {
+        onNotify(
+          'error',
+          isAr ? 'تعذر مزامنة بعض الأكواد مع Firebase' : 'Failed to sync some codes',
+          res.syncError,
+        );
+      }
+    } finally {
+      setSyncingCloud(false);
     }
   };
 
@@ -601,7 +730,11 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
       setOwnerWhatsapp(res.whatsappPhone);
       setWhatsappInput(res.whatsappPhone);
       setEditingWhatsapp(false);
-      onNotify('success', res.message, `+${res.whatsappPhone}`);
+      onNotify(
+        res.syncedToFirestore ? 'success' : 'info',
+        res.syncedToFirestore ? res.message : `${res.message} (${res.syncError || 'محلي'})`,
+        `+${res.whatsappPhone}`,
+      );
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'تعذر حفظ رقم الواتساب');
     } finally {
@@ -678,10 +811,13 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   const handleToggleRevoke = async (rec: StudioAdminCodeRecord) => {
     try {
-      await toggleStudioAdminCodeRevoked(rec.id, !rec.revoked, rec.code);
+      const res = await toggleStudioAdminCodeRevoked(rec.id, !rec.revoked, rec.code);
       setCodes((prev) =>
         prev.map((c) => (c.id === rec.id ? {...c, revoked: !rec.revoked} : c)),
       );
+      if (!res.syncedToFirestore && res.syncError) {
+        onNotify('info', isAr ? 'تم التحديث محلياً فقط' : 'Updated locally only', res.syncError);
+      }
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'تعذر تحديث الكود');
     }
@@ -689,10 +825,14 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   const handleDelete = async (rec: StudioAdminCodeRecord) => {
     try {
-      await deleteStudioAdminCode(rec.id, rec.code);
+      const res = await deleteStudioAdminCode(rec.id, rec.code);
       setCodes((prev) => prev.filter((c) => c.id !== rec.id));
       if (latestCreated?.id === rec.id) setLatestCreated(null);
-      onNotify('info', isAr ? 'تم حذف الكود' : 'Code deleted');
+      if (!res.syncedToFirestore && res.syncError) {
+        onNotify('info', isAr ? 'تم الحذف محلياً فقط' : 'Deleted locally only', res.syncError);
+      } else {
+        onNotify('info', isAr ? 'تم حذف الكود' : 'Code deleted');
+      }
     } catch (err) {
       onNotify('error', err instanceof Error ? err.message : 'تعذر حذف الكود');
     }
@@ -838,6 +978,140 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   return (
     <div className="space-y-4">
+      {/* Firebase Cloud Sync Status Banner */}
+      {isFirebaseVerifiedAdmin ? (
+        <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs min-w-0">
+            <Cloud className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="text-emerald-200 font-semibold">
+              {isAr
+                ? 'متصل بقاعدة بيانات Firebase (ahmed-effects) — الأكواد تُحفظ سحابياً للعملاء'
+                : 'Connected to Firebase (ahmed-effects) — codes sync to cloud'}
+            </span>
+          </div>
+          {unsyncedCodes.length > 0 && (
+            <button
+              type="button"
+              disabled={syncingCloud}
+              onClick={() => void handleSyncToCloud(unsyncedCodes)}
+              className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#04120F] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {syncingCloud ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {isAr
+                  ? `مزامنة ${unsyncedCodes.length} كود إلى Firebase`
+                  : `Sync ${unsyncedCodes.length} to Cloud`}
+              </span>
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-3 space-y-2.5">
+          <div className="flex items-start gap-2 text-xs text-amber-200">
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">
+                {adminUser && isFirebaseAdminUser(adminUser) && !adminUser.emailVerified
+                  ? isAr
+                    ? 'بريد الإدارة بانتظار التأكيد لحفظ الأكواد في Firebase'
+                    : 'Verify admin email to save codes to Firebase'
+                  : isAr
+                    ? 'الأكواد الحالية تُحفظ محلياً فقط — سجّل دخول Firebase الإدارة للمزامنة السحابية'
+                    : 'Codes save locally only — sign in with Firebase Admin to sync to cloud'}
+              </p>
+              <p className="text-[11px] text-amber-200/80">
+                {isAr
+                  ? 'لكي يستطيع العميل تسجيل الدخول وتفعيل الكود من أي جهاز، يجب حفظ الكود في قاعدة البيانات بحساب الإدارة المؤكّد.'
+                  : 'Customers can redeem codes from any device once synced with your verified admin account.'}
+              </p>
+            </div>
+          </div>
+
+          {adminUser && isFirebaseAdminUser(adminUser) && !adminUser.emailVerified ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={async () => {
+                  setVerifyBusy(true);
+                  try {
+                    await resendFirebaseVerification(adminUser);
+                    onNotify(
+                      'success',
+                      isAr ? 'تم إرسال رابط التأكيد إلى بريد الإدارة' : 'Verification link sent',
+                    );
+                  } catch (err) {
+                    onNotify('error', err instanceof Error ? err.message : 'تعذر إرسال الرابط');
+                  } finally {
+                    setVerifyBusy(false);
+                  }
+                }}
+                className="h-8 px-3 rounded-lg bg-white/[0.08] hover:bg-white/[0.15] text-[11px] font-semibold text-white cursor-pointer disabled:opacity-50"
+              >
+                {isAr ? 'إرسال رابط التأكيد' : 'Send Verification Link'}
+              </button>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={async () => {
+                  setVerifyBusy(true);
+                  try {
+                    const updated = await refreshFirebaseUser(adminUser);
+                    setAdminUser(updated);
+                    if (updated.emailVerified) {
+                      onNotify('success', isAr ? 'تم تأكيد البريد! جاري مزامنة الأكواد...' : 'Verified!');
+                      await hydrate();
+                    } else {
+                      onNotify('info', isAr ? 'لم يتم تأكيد البريد بعد، اضغط الرابط المرسل لبريدك' : 'Not verified yet');
+                    }
+                  } finally {
+                    setVerifyBusy(false);
+                  }
+                }}
+                className="h-8 px-3 rounded-lg accent-gradient-bg text-[#04120F] text-[11px] font-extrabold cursor-pointer disabled:opacity-50"
+              >
+                {isAr ? 'تم التأكيد — تحديث الآن' : 'Refresh Status'}
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => setCloudAuthOpen((v) => !v)}
+                className="h-8 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-[#04120F] text-[11px] font-extrabold cursor-pointer"
+              >
+                {cloudAuthOpen
+                  ? isAr
+                    ? 'إخفاء نموذج الدخول'
+                    : 'Hide Login'
+                  : isAr
+                    ? 'ربط حساب الإدارة السحابي (hhghjfhjdgkxzz@gmail.com)'
+                    : 'Connect Firebase Admin'}
+              </button>
+              {cloudAuthOpen && (
+                <div className="rounded-xl bg-[#05080F] border border-white/[0.1] p-3.5">
+                  <AuthFormView
+                    mode="admin"
+                    lang={lang}
+                    currentUser={adminUser}
+                    onSuccess={async (user) => {
+                      setCloudAuthOpen(false);
+                      if (user) setAdminUser(user);
+                      await hydrate();
+                    }}
+                    onNotify={onNotify}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Linked Owner WhatsApp Number Bar */}
       <div className="rounded-xl bg-[#0A101B] border border-emerald-500/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs min-w-0">
@@ -1063,6 +1337,21 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-400">
                     {rec.note && <span className="text-slate-200 font-medium">{rec.note}</span>}
+                    {rec.redeemedByEmail && (
+                      <span className="font-code text-emerald-300" dir="ltr">
+                        {rec.redeemedByEmail}
+                      </span>
+                    )}
+                    {rec.syncedToFirestore === true && (
+                      <span className="text-emerald-400 font-medium">
+                        {isAr ? 'محفوظ في Firebase' : 'Synced'}
+                      </span>
+                    )}
+                    {rec.syncedToFirestore === false && (
+                      <span className="text-amber-300 font-medium">
+                        {isAr ? 'محلي فقط' : 'Local only'}
+                      </span>
+                    )}
                     <span className="font-code" dir="ltr">
                       {new Date(rec.createdAt).toLocaleDateString()}
                     </span>
