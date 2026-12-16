@@ -646,7 +646,7 @@ export class ActivationStore {
 
   async verifyFirebaseAdminIdToken(
     idToken: string,
-  ): Promise<{ok: boolean; email?: string; error?: string}> {
+  ): Promise<{ok: boolean; uid?: string; email?: string; error?: string}> {
     if (!idToken || idToken.length < 40) {
       return {ok: false, error: 'رمز المصادقة غير صالح'};
     }
@@ -664,16 +664,29 @@ export class ActivationStore {
         return {ok: false, error: 'انتهت جلسة حساب الإدارة، أعد تسجيل الدخول'};
       }
       const data = (await res.json()) as {
-        users?: Array<{email?: string; emailVerified?: boolean; disabled?: boolean}>;
+        users?: Array<{localId?: string; email?: string; emailVerified?: boolean; disabled?: boolean}>;
       };
       const user = data.users?.[0];
-      if (!user || user.disabled || !user.email) {
+      if (!user || user.disabled || !user.email || !user.localId) {
         return {ok: false, error: 'تعذر التحقق من حساب الإدارة'};
       }
-      if (user.email.trim().toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
-        return {ok: false, error: `هذا الحساب غير مصرح له (${ADMIN_EMAIL} فقط)`};
+      if (user.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+        return {ok: true, uid: user.localId, email: user.email};
       }
-      return {ok: true, email: user.email};
+
+      // Check delegated admin registry /admins/{uid} in Firestore
+      const adminDocRes = await fetch(
+        `${FIRESTORE_BASE_URL}/admins/${encodeURIComponent(user.localId)}?key=${FIREBASE_WEB_API_KEY}`,
+        {
+          headers: {Authorization: `Bearer ${idToken}`},
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      if (adminDocRes.ok) {
+        return {ok: true, uid: user.localId, email: user.email};
+      }
+
+      return {ok: false, error: 'هذا الحساب غير معيّن كأدمن في المنصة'};
     } catch {
       return {ok: false, error: 'تعذر الاتصال بخدمة التحقق من Firebase'};
     }

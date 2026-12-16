@@ -282,3 +282,77 @@ export async function saveUserSubscriptionInFirestore(
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
+
+export interface FirestoreAdminRecord {
+  uid: string;
+  email: string;
+  displayName: string | null;
+  role: 'admin' | 'super-admin';
+  grantedBy: string | null;
+  createdAt: string;
+}
+
+export async function listUserAccountsFromFirestore(): Promise<FirestoreUserAccount[]> {
+  const path = 'users';
+  try {
+    const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(300));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as FirestoreUserAccount);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function deleteUserAccountFromFirestore(uid: string): Promise<void> {
+  const cleanUid = uid.trim();
+  const path = `users/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+    await deleteDoc(doc(db, 'admins', cleanUid)).catch(() => {});
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function listAdminUsersFromFirestore(): Promise<FirestoreAdminRecord[]> {
+  const path = 'admins';
+  try {
+    const q = query(collection(db, path), limit(150));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as FirestoreAdminRecord);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function grantAdminRoleInFirestore(
+  target: {uid: string; email: string; displayName?: string | null},
+  grantedByEmail: string,
+): Promise<FirestoreAdminRecord> {
+  const uid = target.uid.trim().slice(0, 128);
+  const path = `admins/${uid}`;
+  const record: FirestoreAdminRecord = {
+    uid,
+    email: target.email.trim().slice(0, 160),
+    displayName: target.displayName ? target.displayName.trim().slice(0, 100) : null,
+    role: 'admin',
+    grantedBy: grantedByEmail.trim().slice(0, 160) || null,
+    createdAt: new Date().toISOString(),
+  };
+  try {
+    await setDoc(doc(db, 'admins', uid), record);
+    return record;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function revokeAdminRoleInFirestore(uid: string): Promise<void> {
+  const cleanUid = uid.trim();
+  const path = `admins/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'admins', cleanUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

@@ -23,11 +23,13 @@ import {
   Trash2,
   Unlock,
   User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import {type FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   auth,
+  checkIsFirebaseAdmin,
   isFirebaseAdminUser,
   onFirebaseAuthStateChanged,
   refreshFirebaseUser,
@@ -59,6 +61,7 @@ import {
   toggleStudioAdminCodeRevoked,
   updateStudioAdminWhatsapp,
 } from '../../utils/studioActivationClient';
+import {UsersAdminsPanel} from '../admin/UsersAdminsPanel';
 import {AuthFormView} from '../auth/AuthFormView';
 
 const FULL_CODE_REGEX = /^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/;
@@ -551,8 +554,10 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false);
   const [verifyBusy, setVerifyBusy] = useState(false);
+  const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
 
-  const isFirebaseVerifiedAdmin = isFirebaseAdminUser(adminUser) && Boolean(adminUser?.emailVerified);
+  const isFirebaseVerifiedAdmin =
+    (isFirebaseAdminUser(adminUser) && Boolean(adminUser?.emailVerified)) || isDelegatedAdmin;
   const unsyncedCodes = useMemo(
     () => codes.filter((c) => c.syncedToFirestore === false),
     [codes],
@@ -561,6 +566,11 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((u) => {
       setAdminUser(u);
+      if (u) {
+        void checkIsFirebaseAdmin(u).then(setIsDelegatedAdmin);
+      } else {
+        setIsDelegatedAdmin(false);
+      }
     });
     return unsub;
   }, []);
@@ -578,16 +588,17 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
     setLoading(true);
     try {
       let st = await fetchStudioAdminStatus();
-      if (!st.authenticated && isFirebaseAdminUser(auth.currentUser)) {
+      const firebaseIsAdmin = auth.currentUser ? await checkIsFirebaseAdmin(auth.currentUser) : false;
+      if (!st.authenticated && firebaseIsAdmin && auth.currentUser) {
         try {
-          const token = await auth.currentUser!.getIdToken();
+          const token = await auth.currentUser.getIdToken();
           await loginStudioAdminWithFirebaseToken(token);
           st = await fetchStudioAdminStatus();
         } catch {
           // Fall through
         }
       }
-      if ((isDevMode && (isFirebaseAdminUser(auth.currentUser) || isInMemoryAdminAuthenticated())) && !st.authenticated) {
+      if ((isDevMode && (firebaseIsAdmin || isInMemoryAdminAuthenticated())) && !st.authenticated) {
         const ok = await obtainDevAdminSession();
         if (ok) {
           st = await fetchStudioAdminStatus();
@@ -1444,6 +1455,7 @@ export function AdminCodesModal({
   onNotify,
 }: AdminCodesModalProps) {
   const isAr = lang === 'ar';
+  const [tab, setTab] = useState<'codes' | 'users'>('codes');
   if (!isOpen) return null;
 
   return (
@@ -1454,14 +1466,14 @@ export function AdminCodesModal({
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-2xl max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#070B14] border border-white/[0.12] shadow-2xl overflow-hidden"
+        className="w-full sm:max-w-3xl max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#070B14] border border-white/[0.12] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5">
             <ShieldCheck className="w-5 h-5 text-[#2DD4BF]" />
             <h2 className="font-brand text-sm sm:text-base font-bold text-white">
-              {isAr ? 'إدارة أكواد التفعيل والاشتراكات' : 'Activation Codes Manager'}
+              {isAr ? 'لوحة الإدارة — الأكواد والحسابات' : 'Admin Panel — Codes & Users'}
             </h2>
           </div>
 
@@ -1475,8 +1487,39 @@ export function AdminCodesModal({
           </button>
         </div>
 
+        <div className="px-5 py-2.5 border-b border-white/[0.07] bg-[#0A101B] flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTab('codes')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              tab === 'codes'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white bg-white/[0.04]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>{isAr ? 'أكواد التفعيل' : 'Activation Codes'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('users')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 cursor-pointer ${
+              tab === 'users'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white bg-white/[0.04]'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{isAr ? 'الحسابات والأدمن' : 'Users & Admins'}</span>
+          </button>
+        </div>
+
         <div className="p-4 sm:p-5 overflow-y-auto flex-1">
-          <AdminCodesPanel lang={lang} isDevMode={isDevMode} onNotify={onNotify} />
+          {tab === 'codes' ? (
+            <AdminCodesPanel lang={lang} isDevMode={isDevMode} onNotify={onNotify} />
+          ) : (
+            <UsersAdminsPanel lang={lang} onNotify={onNotify} />
+          )}
         </div>
       </div>
     </div>

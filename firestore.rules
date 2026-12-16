@@ -26,14 +26,29 @@ service cloud.firestore {
       return id is string && id.size() >= 2 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isSuperAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'hhghjfhjdgkxzz@gmail.com';
+    }
+
     function isAdmin() {
-      return isSignedIn() && (
-        (
-          request.auth.token.email_verified == true &&
-          request.auth.token.email == 'hhghjfhjdgkxzz@gmail.com'
-        ) ||
+      return isSuperAdmin() || (
+        isSignedIn() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isValidAdminRecord(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == adminUid &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 100)) &&
+        data.role in ['admin', 'super-admin'] &&
+        (!('grantedBy' in data) || data.grantedBy == null || (data.grantedBy is string && data.grantedBy.size() <= 160)) &&
+        data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidStudioConfig(data) {
@@ -127,9 +142,10 @@ service cloud.firestore {
       allow delete: if isValidId(codeId) && isAdmin();
     }
 
-    // User accounts (strictly isolated to owner or admin; never listable)
+    // User accounts (listable & deletable by admins; isolated per user otherwise)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
       allow create: if isValidId(userId) && isOwner(userId) && isValidUserAccount(incoming(), userId);
       allow update: if isValidId(userId) && (isOwner(userId) || isAdmin()) &&
         isValidUserAccount(incoming(), userId) &&
@@ -138,11 +154,15 @@ service cloud.firestore {
         incoming().diff(existing()).affectedKeys().hasOnly([
           'displayName', 'email', 'activeCode', 'plan', 'expiresAt', 'activatedAt', 'updatedAt'
         ]);
+      allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // Admin registry (read self only; manage via console)
+    // Admin registry (manageable by existing admins; self-readable)
     match /admins/{uid} {
-      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create, update: if isValidId(uid) && isAdmin() && isValidAdminRecord(incoming(), uid);
+      allow delete: if isValidId(uid) && isAdmin() && uid != request.auth.uid;
     }
   }
 }

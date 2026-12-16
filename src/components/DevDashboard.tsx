@@ -26,6 +26,7 @@ import {
   Unlink,
   Unlock,
   Upload,
+  Users,
   X,
 } from 'lucide-react';
 import type {User} from 'firebase/auth';
@@ -48,6 +49,7 @@ import type {
 import {compressProject, optimizeAllGifts, relinkGiftVideo, updateMediaConfig} from '../utils/api';
 import {cleanFileNameToTitle, copyToClipboard, extractVideoMetadata, formatBytes, formatDuration} from '../utils/media';
 import {clearInMemoryAdminToken} from '../utils/studioActivationClient';
+import {UsersAdminsPanel} from './admin/UsersAdminsPanel';
 import {AdminCodesPanel} from './studio/ActivationModals';
 
 interface DevDashboardProps {
@@ -56,7 +58,7 @@ interface DevDashboardProps {
   categories: Category[];
   manifest: MergedGiftEntry[];
   folders: ResourceFolderLink[];
-  initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes';
+  initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users';
   cdnBaseUrl?: string;
   stats?: LibraryData['stats'];
   mergingIds: Set<string>;
@@ -144,7 +146,7 @@ export function DevDashboard({
   const [atomicConfirmChecked, setAtomicConfirmChecked] = useState(false);
   const [isAtomicDeleting, setIsAtomicDeleting] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes'
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users'
   >(initialTab);
   const [editingNames, setEditingNames] = useState<Record<string, string>>({});
   const [editingCoverTimes, setEditingCoverTimes] = useState<Record<string, string>>({});
@@ -919,6 +921,18 @@ export function DevDashboard({
           >
             <KeyRound className="w-3.5 h-3.5" />
             <span>{isAr ? 'أكواد التفعيل' : 'Activation Codes'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('users')}
+            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              activeTab === 'users'
+                ? 'accent-gradient-bg text-[#04120F]'
+                : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>{isAr ? 'الحسابات والأدمن' : 'Users & Admins'}</span>
           </button>
         </div>
 
@@ -1847,6 +1861,11 @@ export function DevDashboard({
       {/* TAB 5: STUDIO ACTIVATION CODES */}
       {activeTab === 'codes' && (
         <AdminCodesPanel lang={lang} isDevMode onNotify={onNotify} />
+      )}
+
+      {/* TAB 6: USER ACCOUNTS & ADMIN DELEGATION */}
+      {activeTab === 'users' && (
+        <UsersAdminsPanel lang={lang} onNotify={onNotify} />
       )}
 
       {/* Atomic Delete Confirmation Modal */}

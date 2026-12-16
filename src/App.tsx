@@ -26,7 +26,13 @@ import {ShowcaseSidebar} from './components/ShowcaseSidebar';
 import {ToastContainer} from './components/ToastContainer';
 import {VisualPicksCarousel} from './components/VisualPicksCarousel';
 import {prewarmEmbeddedCoverShards} from './data/embeddedCovers';
-import {auth, isFirebaseAdminUser, onFirebaseAuthStateChanged} from './firebase';
+import {
+  auth,
+  checkIsFirebaseAdmin,
+  isFirebaseAdminUser,
+  onFirebaseAuthStateChanged,
+} from './firebase';
+import {upsertUserProfileInFirestore} from './services/firebaseSync';
 
 const EffectsStudioPage = lazy(() =>
   import('./components/EffectsStudioPage').then((m) => ({default: m.EffectsStudioPage})),
@@ -143,7 +149,7 @@ export default function App() {
   const [idSearchOpen, setIdSearchOpen] = useState(false);
   const [foldersModalOpen, setFoldersModalOpen] = useState(false);
   const [dashboardTab, setDashboardTab] = useState<
-    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes'
+    'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users'
   >('gifts');
   const [studioLicenseVersion, setStudioLicenseVersion] = useState(0);
   const [studioLicense, setStudioLicense] = useState<StudioLicenseState>({
@@ -170,6 +176,7 @@ export default function App() {
   // Toasts
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(() => auth.currentUser);
+  const [isFirestoreAdmin, setIsFirestoreAdmin] = useState(false);
   const [adminSessionUnlocked, setAdminSessionUnlocked] = useState<boolean>(() =>
     isInMemoryAdminAuthenticated(),
   );
@@ -178,12 +185,16 @@ export default function App() {
     const unsub = onFirebaseAuthStateChanged((user) => {
       setFirebaseUser(user);
       if (user) {
+        void upsertUserProfileInFirestore(user).catch(() => {});
+        void checkIsFirebaseAdmin(user).then(setIsFirestoreAdmin);
         void restoreUserSubscriptionFromFirestore(user).then((restored) => {
           if (restored?.activated) {
             setStudioLicense(restored);
             setStudioLicenseVersion((v) => v + 1);
           }
         });
+      } else {
+        setIsFirestoreAdmin(false);
       }
     });
     return unsub;
@@ -201,6 +212,7 @@ export default function App() {
 
   const isAdminAuthorized =
     isFirebaseAdminUser(firebaseUser) ||
+    isFirestoreAdmin ||
     (adminSessionUnlocked && isInMemoryAdminAuthenticated());
 
   // Double-layer Dev-Only Gate:

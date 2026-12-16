@@ -17,6 +17,7 @@ import {type FormEvent, useEffect, useState} from 'react';
 import {
   ADMIN_EMAIL,
   auth,
+  checkIsFirebaseAdmin,
   isFirebaseAdminUser,
   loginWithEmailPassword,
   registerWithEmailPassword,
@@ -105,7 +106,25 @@ export function AuthFormView({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
 
-  const nonAdminSignedIn = isAdminMode && currentUser && !isFirebaseAdminUser(currentUser);
+  const [isCurrentUserAdmin, setIsCurrentUserAdmin] = useState(() =>
+    isFirebaseAdminUser(currentUser),
+  );
+
+  useEffect(() => {
+    let active = true;
+    if (!currentUser) {
+      setIsCurrentUserAdmin(false);
+      return;
+    }
+    void checkIsFirebaseAdmin(currentUser).then((ok) => {
+      if (active) setIsCurrentUserAdmin(ok);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentUser?.uid]);
+
+  const nonAdminSignedIn = isAdminMode && Boolean(currentUser) && !isCurrentUserAdmin;
 
   useEffect(() => {
     if (!isAdminMode) return;
@@ -134,16 +153,15 @@ export function AuthFormView({
       return;
     }
 
-    if (isAdminMode && trimmedEmail.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
-      setErrorMsg(
-        isAr
-          ? `الدخول للوحة التحكم مقتصر على بريد الإدارة: ${ADMIN_EMAIL}`
-          : `Admin dashboard is restricted to ${ADMIN_EMAIL}`,
-      );
-      return;
-    }
-
     if (tab === 'register') {
+      if (isAdminMode && trimmedEmail.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) {
+        setErrorMsg(
+          isAr
+            ? `تعيين كلمة المرور لأول مرة متاح لبريد المالك الرئيسي فقط (${ADMIN_EMAIL})`
+            : `First-run admin setup is restricted to owner email (${ADMIN_EMAIL})`,
+        );
+        return;
+      }
       if (password.length < 6) {
         setErrorMsg(
           isAr ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل' : 'Password must be at least 6 chars',
@@ -197,10 +215,19 @@ export function AuthFormView({
           return;
         }
 
-        // Admin login flow: try Firebase Auth first, then server-verified passcode for ADMIN_EMAIL
+        // Admin login flow: Firebase Auth (primary owner or delegated admin in /admins/{uid}) + backup passcode for ADMIN_EMAIL
         try {
           fbUser = await loginWithEmailPassword(trimmedEmail, password);
           await upsertUserProfileInFirestore(fbUser).catch(() => null);
+          const hasAdminRole = await checkIsFirebaseAdmin(fbUser);
+          if (!hasAdminRole) {
+            await signOutFirebase();
+            throw new Error(
+              isAr
+                ? 'هذا الحساب مسجّل كمستخدم عادي وليس معيّناً كأدمن'
+                : 'This account does not have admin privileges',
+            );
+          }
           await loginStudioAdminWithFirebaseToken(await fbUser.getIdToken());
           onNotify?.(
             'success',
@@ -210,28 +237,30 @@ export function AuthFormView({
           onSuccess?.(fbUser);
           return;
         } catch (fbErr) {
-          try {
-            await loginStudioAdmin(password, trimmedEmail);
-            onNotify?.(
-              'success',
-              isAr ? 'تم تسجيل دخول الإدارة بنجاح' : 'Admin signed in successfully',
-              trimmedEmail,
-            );
-            onSuccess?.(auth.currentUser ?? undefined);
-            return;
-          } catch {
-            if (adminStatus && !adminStatus.hasPasscode) {
-              setTab('register');
-              setConfirmPassword('');
-              setErrorMsg(
-                isAr
-                  ? 'لم يتم تعيين كلمة مرور الإدارة بعد. أدخل تأكيد كلمة المرور واضغط تعيين للدخول.'
-                  : 'Admin password is not configured yet. Confirm password below to set it for first run.',
+          if (trimmedEmail.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+            try {
+              await loginStudioAdmin(password, trimmedEmail);
+              onNotify?.(
+                'success',
+                isAr ? 'تم تسجيل دخول الإدارة بنجاح' : 'Admin signed in successfully',
+                trimmedEmail,
               );
+              onSuccess?.(auth.currentUser ?? undefined);
               return;
+            } catch {
+              if (adminStatus && !adminStatus.hasPasscode) {
+                setTab('register');
+                setConfirmPassword('');
+                setErrorMsg(
+                  isAr
+                    ? 'لم يتم تعيين كلمة مرور الإدارة بعد. أدخل تأكيد كلمة المرور واضغط تعيين للدخول.'
+                    : 'Admin password is not configured yet. Confirm password below to set it for first run.',
+                );
+                return;
+              }
             }
-            throw fbErr;
           }
+          throw fbErr;
         }
       }
 
@@ -293,14 +322,17 @@ export function AuthFormView({
     setInfoMsg(null);
     try {
       const user = await signInWithFirebaseGoogle();
-      if (isAdminMode && !isFirebaseAdminUser(user)) {
-        await signOutFirebase();
-        setErrorMsg(
-          isAr
-            ? `يجب تسجيل الدخول ببريد الإدارة (${ADMIN_EMAIL})`
-            : `Please sign in with the admin email (${ADMIN_EMAIL})`,
-        );
-        return;
+      if (isAdminMode) {
+        const hasAdminRole = await checkIsFirebaseAdmin(user);
+        if (!hasAdminRole) {
+          await signOutFirebase();
+          setErrorMsg(
+            isAr
+              ? 'هذا الحساب غير معيّن كأدمن في لوحة التحكم'
+              : 'This Google account does not have admin access',
+          );
+          return;
+        }
       }
       await upsertUserProfileInFirestore(user).catch(() => null);
       if (isAdminMode) {
@@ -355,12 +387,12 @@ export function AuthFormView({
         </div>
       </div>
 
-      {nonAdminSignedIn && (
+      {nonAdminSignedIn && currentUser && (
         <div className="rounded-xl bg-amber-500/10 border border-amber-400/30 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
           <span>
             {isAr
-              ? `أنت مسجل حالياً بحساب مستخدم (${currentUser.email}). بدّل إلى حساب الإدارة:`
-              : `Signed in as ${currentUser.email}. Switch to admin account:`}
+              ? `أنت مسجل حالياً بحساب مستخدم (${currentUser.email || ''}). بدّل إلى حساب الإدارة:`
+              : `Signed in as ${currentUser.email || ''}. Switch to admin account:`}
           </span>
           <button
             type="button"
@@ -444,16 +476,13 @@ export function AuthFormView({
               type="email"
               dir="ltr"
               required
-              readOnly={isAdminMode}
               value={email}
               onChange={(e) => {
                 setErrorMsg(null);
                 setEmail(e.target.value);
               }}
               placeholder="name@example.com"
-              className={`w-full h-10 ps-9 pe-3 rounded-xl bg-[#05080F] border border-white/[0.12] focus:border-[#2DD4BF] text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none font-code ${
-                isAdminMode ? 'opacity-85 cursor-not-allowed' : ''
-              }`}
+              className="w-full h-10 ps-9 pe-3 rounded-xl bg-[#05080F] border border-white/[0.12] focus:border-[#2DD4BF] text-xs sm:text-sm text-white placeholder-slate-500 focus:outline-none font-code"
             />
           </div>
         </div>

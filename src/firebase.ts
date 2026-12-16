@@ -14,13 +14,24 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import {doc, getDocFromServer, getFirestore} from 'firebase/firestore';
+import {doc, getDoc, getDocFromServer, getFirestore} from 'firebase/firestore';
 
 export const ADMIN_EMAIL = 'hhghjfhjdgkxzz@gmail.com';
 
 export function isFirebaseAdminUser(user: User | null | undefined): boolean {
   if (!user?.email) return false;
   return user.email.trim().toLowerCase() === ADMIN_EMAIL.toLowerCase();
+}
+
+export async function checkIsFirebaseAdmin(user: User | null | undefined): Promise<boolean> {
+  if (!user) return false;
+  if (isFirebaseAdminUser(user)) return true;
+  try {
+    const snap = await getDoc(doc(db, 'admins', user.uid));
+    return snap.exists();
+  } catch {
+    return false;
+  }
 }
 
 export const firebaseConfig = {

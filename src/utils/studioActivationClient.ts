@@ -82,6 +82,13 @@ export interface StudioAdminStatus {
 // Keep tokens strictly in JS memory (never in localStorage/sessionStorage)
 let inMemoryLicenseToken: string | null = null;
 let inMemoryAdminToken: string | null = null;
+let inMemoryFirestoreLicense: StudioLicenseState | null = null;
+
+function maskActivationCode(code: string): string {
+  const parts = code.trim().toUpperCase().split('-');
+  if (parts.length < 4) return 'AE-****';
+  return `${parts[0]}-${parts[1]}-****-${parts[parts.length - 1]}`;
+}
 
 export function getInMemoryLicenseToken(): string | null {
   return inMemoryLicenseToken;
@@ -147,6 +154,9 @@ export async function fetchStudioActivationStatus(): Promise<StudioLicenseState>
         whatsappPhone,
       };
     }
+    if (inMemoryFirestoreLicense?.activated) {
+      return {...inMemoryFirestoreLicense, whatsappPhone};
+    }
     inMemoryLicenseToken = null;
     return {
       checked: true,
@@ -157,6 +167,12 @@ export async function fetchStudioActivationStatus(): Promise<StudioLicenseState>
       whatsappPhone,
     };
   } catch {
+    if (inMemoryFirestoreLicense?.activated) {
+      return {
+        ...inMemoryFirestoreLicense,
+        whatsappPhone: remoteWhatsapp || DEFAULT_OWNER_WHATSAPP,
+      };
+    }
     return {
       checked: true,
       activated: false,
@@ -173,6 +189,10 @@ export async function redeemStudioActivationCode(
   user?: User | null,
 ): Promise<StudioLicenseState> {
   const normalized = code.trim().toUpperCase();
+  if (!/^AE-[PM][0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$/.test(normalized)) {
+    throw new Error('صيغة كود التفعيل غير صحيحة');
+  }
+
   let firestoreRecord: StudioAdminCodeRecord | null = null;
   try {
     firestoreRecord = await fetchActivationCodeFromFirestore(normalized);
@@ -191,17 +211,18 @@ export async function redeemStudioActivationCode(
     if (!isOwnerRestore && firestoreRecord.uses >= firestoreRecord.maxUses) {
       throw new Error('تم استخدام هذا الكود بالفعل على جهاز آخر');
     }
+    if (
+      firestoreRecord.plan === 'monthly' &&
+      firestoreRecord.expiresAt &&
+      new Date(firestoreRecord.expiresAt).getTime() <= Date.now()
+    ) {
+      throw new Error('انتهت صلاحية كود الاشتراك الشهري');
+    }
   }
 
   const firebaseIdToken = user ? await user.getIdToken().catch(() => undefined) : undefined;
 
-  const res = await fetch('/api/studio/activation/redeem', {
-    method: 'POST',
-    credentials: 'include',
-    headers: getStudioAuthHeaders({'Content-Type': 'application/json'}),
-    body: JSON.stringify({code: normalized, firebaseIdToken}),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
+  interface RedeemServerPayload {
     error?: string;
     activated?: boolean;
     permanent?: boolean;
@@ -211,43 +232,121 @@ export async function redeemStudioActivationCode(
     licenseToken?: string;
     record?: StudioAdminCodeRecord;
     reissuedForOwner?: boolean;
-  };
-  if (!res.ok || !data.activated || !data.licenseToken) {
-    throw new Error(data.error || 'تعذر تفعيل الكود');
   }
 
-  if (firestoreRecord && !isOwnerRestore && !data.reissuedForOwner) {
-    const nowIso = new Date().toISOString();
-    const base = data.record || firestoreRecord;
-    const nextUses = Math.min(firestoreRecord.maxUses, firestoreRecord.uses + 1);
-    await redeemActivationCodeInFirestore(normalized, {
-      uses: nextUses,
-      redeemedAt: base.redeemedAt || nowIso,
-      lastUsedAt: nowIso,
-      expiresAt: data.expiresAt ?? base.expiresAt ?? null,
-      redeemedByUid: user?.uid ?? null,
-      redeemedByEmail: user?.email ?? null,
-    }).catch(() => {});
+  let serverRes: Response | null = null;
+  let serverRawText = '';
+  let parsedData: RedeemServerPayload | null = null;
+
+  try {
+    serverRes = await fetch('/api/studio/activation/redeem', {
+      method: 'POST',
+      credentials: 'include',
+      headers: getStudioAuthHeaders({'Content-Type': 'application/json'}),
+      body: JSON.stringify({code: normalized, firebaseIdToken}),
+    });
+    serverRawText = await serverRes.text();
+    const contentType = serverRes.headers.get('content-type') || '';
+    if (contentType.includes('application/json') || serverRawText.trim().startsWith('{')) {
+      parsedData = JSON.parse(serverRawText) as RedeemServerPayload;
+    }
+  } catch {
+    serverRes = null;
+    parsedData = null;
   }
 
-  if (user) {
-    await saveUserSubscriptionInFirestore(user, {
-      activeCode: normalized,
-      plan: data.plan === 'monthly' ? 'monthly' : 'permanent',
-      expiresAt: data.expiresAt ?? null,
-    }).catch(() => {});
+  // Case 1: Backend verified and issued signed server license
+  if (serverRes?.ok && parsedData?.activated && parsedData.licenseToken) {
+    if (firestoreRecord && !isOwnerRestore && !parsedData.reissuedForOwner) {
+      const nowIso = new Date().toISOString();
+      const base = parsedData.record || firestoreRecord;
+      const nextUses = Math.min(firestoreRecord.maxUses, firestoreRecord.uses + 1);
+      await redeemActivationCodeInFirestore(normalized, {
+        uses: nextUses,
+        redeemedAt: base.redeemedAt || nowIso,
+        lastUsedAt: nowIso,
+        expiresAt: parsedData.expiresAt ?? base.expiresAt ?? null,
+        redeemedByUid: user?.uid ?? null,
+        redeemedByEmail: user?.email ?? null,
+      }).catch(() => {});
+    }
+
+    if (user) {
+      await saveUserSubscriptionInFirestore(user, {
+        activeCode: normalized,
+        plan: parsedData.plan === 'monthly' ? 'monthly' : 'permanent',
+        expiresAt: parsedData.expiresAt ?? null,
+      }).catch(() => {});
+    }
+
+    inMemoryLicenseToken = parsedData.licenseToken;
+    const state: StudioLicenseState = {
+      checked: true,
+      activated: true,
+      permanent: Boolean(parsedData.permanent),
+      plan: parsedData.plan,
+      expiresAt: parsedData.expiresAt ?? null,
+      codeMask: parsedData.codeMask,
+      licenseToken: parsedData.licenseToken,
+    };
+    inMemoryFirestoreLicense = state;
+    return state;
   }
 
-  inMemoryLicenseToken = data.licenseToken;
-  return {
-    checked: true,
-    activated: true,
-    permanent: Boolean(data.permanent),
-    plan: data.plan,
-    expiresAt: data.expiresAt ?? null,
-    codeMask: data.codeMask,
-    licenseToken: data.licenseToken,
-  };
+  // Case 2: Backend explicitly rejected with a JSON business error (and not a missing route)
+  if (serverRes && serverRes.status !== 404 && serverRes.status < 500 && parsedData?.error) {
+    throw new Error(parsedData.error);
+  }
+
+  // Case 3: Static/Serverless deployment or backend endpoint unavailable — redeem directly via verified Firestore record
+  if (firestoreRecord) {
+    const now = Date.now();
+    const nowIso = new Date(now).toISOString();
+    const isPermanent = firestoreRecord.plan !== 'monthly';
+    const expiresAt = isPermanent
+      ? null
+      : firestoreRecord.expiresAt || new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
+
+    if (!isOwnerRestore) {
+      await redeemActivationCodeInFirestore(normalized, {
+        uses: Math.min(firestoreRecord.maxUses, firestoreRecord.uses + 1),
+        redeemedAt: firestoreRecord.redeemedAt || nowIso,
+        lastUsedAt: nowIso,
+        expiresAt,
+        redeemedByUid: user?.uid ?? null,
+        redeemedByEmail: user?.email ?? null,
+      });
+    }
+
+    if (user) {
+      await saveUserSubscriptionInFirestore(user, {
+        activeCode: normalized,
+        plan: firestoreRecord.plan,
+        expiresAt,
+      }).catch(() => {});
+    }
+
+    const token = `firestore:${normalized}`;
+    inMemoryLicenseToken = token;
+    const state: StudioLicenseState = {
+      checked: true,
+      activated: true,
+      permanent: isPermanent,
+      plan: firestoreRecord.plan,
+      expiresAt,
+      codeMask: maskActivationCode(normalized),
+      licenseToken: token,
+    };
+    inMemoryFirestoreLicense = state;
+    return state;
+  }
+
+  throw new Error(
+    parsedData?.error ||
+      (serverRes
+        ? `تعذر تفعيل الكود (${serverRes.status}) — تأكد من حفظ الكود في Firebase`
+        : 'تعذر الاتصال بخدمة التفعيل — تأكد من اتصالك بالإنترنت'),
+  );
 }
 
 export async function restoreUserSubscriptionFromFirestore(
@@ -279,6 +378,9 @@ export async function restoreUserSubscriptionFromFirestore(
 }
 
 export async function authorizeStudioClientExport(): Promise<void> {
+  if (inMemoryLicenseToken?.startsWith('firestore:')) {
+    return;
+  }
   const res = await fetch('/api/studio/activation/authorize-export', {
     method: 'POST',
     credentials: 'include',
@@ -293,6 +395,7 @@ export async function authorizeStudioClientExport(): Promise<void> {
 
 export async function resetLocalStudioActivation(): Promise<void> {
   inMemoryLicenseToken = null;
+  inMemoryFirestoreLicense = null;
   await fetch('/api/studio/activation/reset-local', {
     method: 'POST',
     credentials: 'include',
