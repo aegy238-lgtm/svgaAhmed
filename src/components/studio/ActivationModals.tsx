@@ -579,12 +579,24 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   const [syncingCloud, setSyncingCloud] = useState(false);
   const [cloudAuthOpen, setCloudAuthOpen] = useState(false);
   const [isDelegatedAdmin, setIsDelegatedAdmin] = useState(false);
+  const [codesError, setCodesError] = useState<string | null>(null);
+  const [refreshingCodes, setRefreshingCodes] = useState(false);
 
   const isFirebaseVerifiedAdmin = isFirebaseAdminUser(adminUser) || isDelegatedAdmin;
   const unsyncedCodes = useMemo(
     () => codes.filter((c) => c.syncedToFirestore === false),
     [codes],
   );
+  const codesSummary = useMemo(() => {
+    let available = 0;
+    let activated = 0;
+    for (const c of codes) {
+      if (c.revoked) continue;
+      if (c.uses > 0) activated += 1;
+      if (c.uses < c.maxUses) available += 1;
+    }
+    return {total: codes.length, available, activated};
+  }, [codes]);
 
   useEffect(() => {
     const unsub = onFirebaseAuthStateChanged((u) => {
@@ -599,29 +611,36 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
   }, []);
 
   const loadCodes = useCallback(async () => {
+    setRefreshingCodes(true);
+    setCodesError(null);
     try {
       const list = await listStudioAdminCodes();
       setCodes(list);
-    } catch {
-      // Ignore unauthorized
+    } catch (err) {
+      setCodesError(err instanceof Error ? err.message : isAr ? 'تعذر جلب الأكواد' : 'Failed to load codes');
+    } finally {
+      setRefreshingCodes(false);
     }
-  }, []);
+  }, [isAr]);
 
   const hydrate = useCallback(async () => {
     setLoading(true);
     try {
       let st = await fetchStudioAdminStatus();
       const firebaseIsAdmin = auth.currentUser ? await checkIsFirebaseAdmin(auth.currentUser) : false;
+      if (firebaseIsAdmin) {
+        setIsDelegatedAdmin(true);
+      }
       if (!st.authenticated && firebaseIsAdmin && auth.currentUser) {
         try {
           const token = await auth.currentUser.getIdToken();
           await loginStudioAdminWithFirebaseToken(token);
           st = await fetchStudioAdminStatus();
         } catch {
-          // Fall through
+          // Fall through to dev session or direct Firebase Admin Firestore mode
         }
       }
-      if ((isDevMode && (firebaseIsAdmin || isInMemoryAdminAuthenticated())) && !st.authenticated) {
+      if ((isDevMode || st.isDevEnv) && (firebaseIsAdmin || isInMemoryAdminAuthenticated()) && !st.authenticated) {
         const ok = await obtainDevAdminSession();
         if (ok) {
           st = await fetchStudioAdminStatus();
@@ -631,7 +650,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
       const resolvedPhone = st.whatsappPhone || DEFAULT_OWNER_WHATSAPP;
       setOwnerWhatsapp(resolvedPhone);
       setWhatsappInput(resolvedPhone);
-      if (st.authenticated) {
+      if (st.authenticated || firebaseIsAdmin) {
         await loadCodes();
       }
     } finally {
@@ -641,7 +660,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
 
   useEffect(() => {
     void hydrate();
-  }, [hydrate, adminUser?.uid]);
+  }, [hydrate, adminUser?.uid, isDelegatedAdmin]);
 
   const handleBootstrap = async (e: FormEvent) => {
     e.preventDefault();
@@ -881,7 +900,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
     );
   }
 
-  if (!status?.authenticated) {
+  if (!status?.authenticated && !isFirebaseVerifiedAdmin) {
     return (
       <div className="rounded-2xl bg-[#0A101B] border border-white/[0.1] p-5 space-y-4 max-w-md mx-auto">
         {!showLegacyPasscode ? (
@@ -1254,13 +1273,55 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
         </p>
       </form>
 
+      {/* Codes Summary & Refresh Bar */}
+      <div className="rounded-xl bg-[#0A101B] border border-white/[0.08] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-bold text-white inline-flex items-center gap-1.5">
+            <KeyRound className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <span>{isAr ? 'سجل أكواد التفعيل' : 'Activation Codes'}</span>
+          </span>
+          <span className="font-code text-[11px] text-slate-400">
+            {isAr
+              ? `الإجمالي: ${codesSummary.total} · متاح: ${codesSummary.available} · مفعّل: ${codesSummary.activated}`
+              : `Total: ${codesSummary.total} · Ready: ${codesSummary.available} · Active: ${codesSummary.activated}`}
+          </span>
+        </div>
+
+        <button
+          type="button"
+          disabled={refreshingCodes}
+          onClick={() => void loadCodes()}
+          className="h-8 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 text-[#2DD4BF] ${refreshingCodes ? 'animate-spin' : ''}`} />
+          <span>{isAr ? 'تحديث الأكواد' : 'Refresh'}</span>
+        </button>
+      </div>
+
+      {codesError && (
+        <div className="rounded-xl bg-rose-500/12 border border-rose-500/35 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-200">
+          <span>{codesError}</span>
+          <button
+            type="button"
+            onClick={() => void loadCodes()}
+            className="h-7 px-3 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 font-semibold text-rose-100 cursor-pointer"
+          >
+            {isAr ? 'إعادة المحاولة' : 'Retry'}
+          </button>
+        </div>
+      )}
+
       {/* Codes List */}
       <div className="space-y-2">
         {codes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-white/[0.12] bg-[#0A101B] p-8 text-center text-xs text-slate-400">
-            {isAr
-              ? 'لم يتم إنشاء أكواد تفعيل بعد. اضغط "إنشاء ونسخ" لتوليد أول كود.'
-              : 'No activation codes yet. Click Generate to create one.'}
+            {refreshingCodes
+              ? isAr
+                ? 'جاري تحميل أكواد التفعيل...'
+                : 'Loading activation codes...'
+              : isAr
+                ? 'لم يتم إنشاء أكواد تفعيل بعد. اضغط "إنشاء ونسخ" لتوليد أول كود.'
+                : 'No activation codes yet. Click Generate to create one.'}
           </div>
         ) : (
           codes.map((rec) => {
@@ -1340,7 +1401,7 @@ export function AdminCodesPanel({lang, isDevMode = false, onNotify}: AdminCodesP
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                <div className="flex flex-wrap items-center gap-1.5 w-full sm:w-auto shrink-0">
                   <a
                     href={buildPrivateWhatsappHref(rec)}
                     target="_blank"
@@ -1458,7 +1519,7 @@ export function AdminCodesModal({
           </button>
         </div>
 
-        <div className="px-5 py-2.5 border-b border-white/[0.07] bg-[#0A101B] flex items-center gap-2 shrink-0">
+        <div className="px-4 sm:px-5 py-2.5 border-b border-white/[0.07] bg-[#0A101B] flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setTab('codes')}

@@ -1176,7 +1176,94 @@ async function startServer() {
     return null;
   }
 
-  function requireStudioLicense(
+  async function resolveStudioLicenseFromReqAsync(req: express.Request) {
+    const syncLic = resolveStudioLicenseFromReq(req);
+    if (syncLic) return syncLic;
+
+    const bearer = extractBearerToken(req);
+    if (bearer && bearer.toLowerCase().startsWith('firestore:')) {
+      const candidateCode = activationStore.normalizeCode(bearer.slice('firestore:'.length));
+      if (candidateCode) {
+        const fsCode = await activationStore.lookupCodeInFirestore(candidateCode);
+        if (fsCode && !fsCode.revoked) {
+          const isPermanent = fsCode.plan !== 'monthly';
+          const expired =
+            !isPermanent &&
+            Boolean(fsCode.expiresAt) &&
+            new Date(fsCode.expiresAt!).getTime() <= Date.now();
+          if (!expired) {
+            return {
+              token: bearer,
+              payload: {
+                lid: fsCode.id,
+                code: fsCode.code,
+                plan: fsCode.plan,
+                permanent: isPermanent,
+                iat: Date.now(),
+                exp: isPermanent
+                  ? null
+                  : fsCode.expiresAt
+                    ? new Date(fsCode.expiresAt).getTime()
+                    : null,
+              },
+            };
+          }
+        }
+      }
+    }
+
+    const fbIdToken = String(req.headers['x-firebase-id-token'] || '').trim();
+    if (fbIdToken.length >= 40) {
+      const adminCheck = await activationStore.verifyFirebaseAdminIdToken(fbIdToken);
+      if (adminCheck.ok) {
+        return {
+          token: 'firebase-admin',
+          payload: {
+            lid: `ADM_${adminCheck.uid || 'ADMIN'}`,
+            code: 'ADMIN',
+            plan: 'permanent' as const,
+            permanent: true,
+            iat: Date.now(),
+            exp: null,
+          },
+        };
+      }
+
+      const userCheck = await activationStore.verifyFirebaseUserToken(fbIdToken);
+      if (userCheck.ok && userCheck.uid) {
+        const sub = await activationStore.lookupUserSubscriptionInFirestore(
+          userCheck.uid,
+          fbIdToken,
+        );
+        if (sub?.activeCode) {
+          const fsCode = await activationStore.lookupCodeInFirestore(sub.activeCode);
+          if (!fsCode || !fsCode.revoked) {
+            const isPermanent = (fsCode?.plan || sub.plan) !== 'monthly';
+            const expStr = fsCode?.expiresAt ?? sub.expiresAt ?? null;
+            const expired =
+              !isPermanent && Boolean(expStr) && new Date(expStr!).getTime() <= Date.now();
+            if (!expired) {
+              return {
+                token: `firestore:${sub.activeCode}`,
+                payload: {
+                  lid: `USR_${userCheck.uid}`,
+                  code: sub.activeCode,
+                  plan: (isPermanent ? 'permanent' : 'monthly') as 'permanent' | 'monthly',
+                  permanent: isPermanent,
+                  iat: Date.now(),
+                  exp: isPermanent ? null : expStr ? new Date(expStr).getTime() : null,
+                },
+              };
+            }
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  async function requireStudioLicense(
     req: express.Request,
     res: express.Response,
     next: express.NextFunction,
@@ -1185,15 +1272,22 @@ async function startServer() {
       res.status(403).json({error: 'طلب غير مصرح به'});
       return;
     }
-    const lic = resolveStudioLicenseFromReq(req);
-    if (!lic) {
+    try {
+      const lic = await resolveStudioLicenseFromReqAsync(req);
+      if (!lic) {
+        res.status(403).json({
+          error: 'يتطلب تحويل وتصدير الملفات تفعيل الحساب بكود تفعيل صالح',
+          codeRequired: true,
+        });
+        return;
+      }
+      next();
+    } catch {
       res.status(403).json({
         error: 'يتطلب تحويل وتصدير الملفات تفعيل الحساب بكود تفعيل صالح',
         codeRequired: true,
       });
-      return;
     }
-    next();
   }
 
   function requireStudioAdmin(
@@ -1992,8 +2086,23 @@ async function startServer() {
     rawUrl: string,
     destPath: string,
   ): Promise<boolean> {
-    // Handle relative library paths like /gifts/GIFT_000001.mp4 or /api/stream/GIFT_000001
-    const giftMatch = rawUrl.match(/^\/(?:gifts|api\/stream)\/(GIFT_\d{6,})(?:\.mp4)?$/);
+    let target = rawUrl.trim();
+
+    // Unwrap internal CORS proxy wrapper if passed back from client state
+    if (target.startsWith('/api/proxy-effect')) {
+      try {
+        const parsed = new URL(target, 'http://localhost');
+        const inner = parsed.searchParams.get('url');
+        if (inner) target = inner.trim();
+      } catch {
+        // ignore unwrap errors
+      }
+    }
+
+    // Handle relative library paths like /gifts/GIFT_000001.mp4, /api/stream/GIFT_000001, or /api/gifts/GIFT_000001/download
+    const giftMatch = target.match(
+      /^\/(?:gifts|api\/stream|api\/gifts)\/(GIFT_\d{6,})(?:\/download|\.mp4)?(?:\?.*)?$/,
+    );
     if (giftMatch) {
       const id = giftMatch[1];
       const local = findValidGiftVideo(id);
@@ -2003,20 +2112,20 @@ async function startServer() {
       }
       const ext = resolveGiftExternalStreamUrl(id);
       if (ext && isPublicRemoteHttpUrl(ext)) {
-        rawUrl = ext;
+        target = ext;
       } else {
         return false;
       }
     }
 
-    if (!isPublicRemoteHttpUrl(rawUrl)) {
+    if (!isPublicRemoteHttpUrl(target)) {
       return false;
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 35000);
+    const timer = setTimeout(() => controller.abort(), 60000);
     try {
-      const upstream = await fetch(rawUrl, {
+      const upstream = await fetch(target, {
         headers: {'User-Agent': 'Mozilla/5.0'},
         signal: controller.signal,
       });
@@ -2091,7 +2200,7 @@ async function startServer() {
 
   // Studio Activation Status (free preview for everyone; permanent unlock on valid code)
   app.get('/api/studio/activation/status', async (req, res) => {
-    const resolved = resolveStudioLicenseFromReq(req);
+    const resolved = await resolveStudioLicenseFromReqAsync(req);
     const whatsappPhone = await activationStore.fetchWhatsappFromFirestore();
     if (!resolved) {
       res.json({activated: false, whatsappPhone});
@@ -2295,11 +2404,34 @@ async function startServer() {
   app.post(
     '/api/studio/convert',
     requireStudioLicense,
-    studioUpload.fields([
-      {name: 'sourceFile', maxCount: 1},
-      {name: 'audioFile', maxCount: 1},
-      {name: 'frames', maxCount: 1800},
-    ]),
+    (req, res, next) => {
+      studioUpload.fields([
+        {name: 'sourceFile', maxCount: 1},
+        {name: 'audioFile', maxCount: 1},
+        {name: 'frames', maxCount: 1800},
+      ])(req, res, (err: unknown) => {
+        if (!err) {
+          next();
+          return;
+        }
+        const mErr = err as {code?: string; message?: string};
+        if (mErr.code === 'LIMIT_FILE_SIZE') {
+          res.status(413).json({
+            error: 'حجم الملف كبير جداً على الرفع المباشر — جرب تقليل دقة الأبعاد أو مستوى الضغط',
+          });
+          return;
+        }
+        if (mErr.code === 'LIMIT_FILE_COUNT') {
+          res.status(413).json({
+            error: 'عدد الإطارات كبير جداً — جرب خفض FPS أو المقياس قبل التحويل',
+          });
+          return;
+        }
+        res.status(400).json({
+          error: mErr.message || 'تعذر استقبال ملفات التحويل',
+        });
+      });
+    },
     async (req, res) => {
       if (!HAS_FFMPEG) {
         res.status(503).json({error: 'محرك التحويل FFmpeg غير متوفر على الخادم'});
@@ -2369,7 +2501,11 @@ async function startServer() {
           framesDir = path.join(workDir, 'frames');
           fs.mkdirSync(framesDir, {recursive: true});
           frameFiles.forEach((f, idx) => {
-            const dest = path.join(framesDir!, `frame_${String(idx + 1).padStart(5, '0')}.png`);
+            const isWebpFrame =
+              f.mimetype === 'image/webp' ||
+              path.extname(f.originalname || '').toLowerCase() === '.webp';
+            const ext = isWebpFrame ? '.webp' : '.png';
+            const dest = path.join(framesDir!, `frame_${String(idx + 1).padStart(5, '0')}${ext}`);
             fs.renameSync(f.path, dest);
           });
         } else if (files.sourceFile?.[0]) {

@@ -373,13 +373,13 @@ export function UsersAdminsPanel({lang, onNotify}: UsersAdminsPanelProps) {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => setManualOpen((v) => !v)}
-              className="h-9 px-3 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/35 text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-1.5 cursor-pointer"
+              className="flex-1 sm:flex-initial justify-center h-9 px-3 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 border border-[#2DD4BF]/35 text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <UserPlus className="w-3.5 h-3.5" />
+              <UserPlus className="w-3.5 h-3.5 shrink-0" />
               <span>{isAr ? 'تعيين أدمن بالـ UID' : 'Add Admin by UID'}</span>
             </button>
 
@@ -387,9 +387,9 @@ export function UsersAdminsPanel({lang, onNotify}: UsersAdminsPanelProps) {
               type="button"
               disabled={loading}
               onClick={() => void loadData()}
-              className="h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="h-9 px-3 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.1] text-xs font-semibold text-slate-200 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
               <span>{isAr ? 'تحديث' : 'Refresh'}</span>
             </button>
           </div>

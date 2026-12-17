@@ -60,6 +60,8 @@ interface DevDashboardProps {
   manifest: MergedGiftEntry[];
   folders: ResourceFolderLink[];
   initialTab?: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users';
+  isDevMode?: boolean;
+  onTabChange?: (tab: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users') => void;
   cdnBaseUrl?: string;
   stats?: LibraryData['stats'];
   mergingIds: Set<string>;
@@ -110,6 +112,8 @@ export function DevDashboard({
   manifest,
   folders,
   initialTab = 'gifts',
+  isDevMode = false,
+  onTabChange,
   cdnBaseUrl = '',
   stats,
   mergingIds,
@@ -171,6 +175,13 @@ export function DevDashboard({
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const selectTab = (
+    next: 'gifts' | 'categories' | 'links' | 'folders' | 'manifest' | 'codes' | 'users',
+  ) => {
+    setActiveTab(next);
+    onTabChange?.(next);
+  };
 
   useEffect(() => {
     setDraftCdnUrl(cdnBaseUrl);
@@ -591,34 +602,34 @@ export function DevDashboard({
   };
 
   return (
-    <div className="max-w-[1360px] mx-auto px-5 sm:px-8 lg:px-10 py-8 space-y-6">
+    <div className="w-full max-w-[1360px] mx-auto px-3 sm:px-8 lg:px-10 py-4 sm:py-8 space-y-4 sm:space-y-6">
       {/* Dev-Only Visibility Guarantee Banner */}
-      <div className="rounded-xl bg-[#0B1C22] border border-[#2DD4BF]/30 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-xs text-[#CCFBF1]">
-          <ShieldCheck className="w-4 h-4 text-[#2DD4BF] shrink-0" />
-          <span>
+      <div className="rounded-xl bg-[#0B1C22] border border-[#2DD4BF]/30 px-3.5 sm:px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start sm:items-center gap-2.5 text-xs text-[#CCFBF1]">
+          <ShieldCheck className="w-4 h-4 text-[#2DD4BF] shrink-0 mt-0.5 sm:mt-0" />
+          <span className="leading-relaxed">
             {isAr
               ? 'لوحة تحكم الإدارة الكاملة — متاحة لحساب المدير والأدمن المعيّنين فقط ومخفية تماماً عن الزوار والمستخدمين العاديين.'
               : 'Full Admin Control Panel — accessible exclusively to Manager & appointed Admins, hidden from visitors.'}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={onPreviewPublishedMode}
-            className="h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 sm:flex-initial justify-center h-9 sm:h-8 px-3 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] text-xs text-slate-200 inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Eye className="w-3.5 h-3.5 text-[#2DD4BF]" />
+            <Eye className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
             <span>{isAr ? 'معاينة النسخة المنشورة' : 'Preview Published View'}</span>
           </button>
 
           <button
             type="button"
             onClick={onBackToShowcase}
-            className="h-8 px-3 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 sm:flex-initial justify-center h-9 sm:h-8 px-3 rounded-lg bg-[#2DD4BF]/15 hover:bg-[#2DD4BF]/25 text-xs font-semibold text-[#5EEAD4] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
+            <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? 'العودة للعرض' : 'Back to Showcase'}</span>
           </button>
         </div>
@@ -688,50 +699,64 @@ export function DevDashboard({
       {/* Header + Primary Actions */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 pb-5 border-b border-white/[0.08]">
         <div>
-          <h1 className="font-brand text-2xl font-bold text-white">
+          <h1 className="font-brand text-xl sm:text-2xl font-bold text-white">
             {isAr ? 'لوحة تحكم المكتبة (Dev Dashboard)' : 'Library Dev Dashboard'}
           </h1>
           <p className="text-xs text-slate-400 mt-1">
             {isAr
-              ? 'ارفع ملفات MP4، اختر المختارات المميزة، أدر التصنيفات، وادمج الهدايا فعلياً داخل الكود قبل النشر'
-              : 'Upload MP4 gifts, star Visual Picks, manage categories, and merge files into project code before publishing'}
+              ? 'ارفع ملفات MP4، اختر المختارات المميزة، أدر التصنيفات وأكواد التفعيل، وادمج الهدايا فعلياً داخل الكود'
+              : 'Upload MP4 gifts, star Visual Picks, manage categories & activation codes, and merge files into code'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full xl:w-auto">
           <button
             type="button"
             onClick={onOpenUpload}
-            className="h-9 px-4 rounded-lg accent-gradient-bg text-[#04120F] font-brand text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] sm:h-9 px-3 sm:px-4 rounded-lg accent-gradient-bg text-[#04120F] font-brand text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap cursor-pointer"
           >
-            <Plus className="w-4 h-4 stroke-[2.5]" />
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
             <span>ADD NEW GIFT</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setActiveTab('folders')}
-            className={`h-9 px-3.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('codes')}
+            className={`min-h-[40px] sm:h-9 px-3 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+              activeTab === 'codes'
+                ? 'accent-gradient-bg text-[#04120F] border-transparent'
+                : 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-400/40 text-amber-200'
+            }`}
+            title={isAr ? 'إدارة وإصدار أكواد التفعيل' : 'Manage activation codes'}
+          >
+            <KeyRound className="w-4 h-4 shrink-0" />
+            <span>{isAr ? 'أكواد التفعيل' : 'Activation Codes'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => selectTab('folders')}
+            className={`min-h-[40px] sm:h-9 px-3 sm:px-3.5 rounded-lg border text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
               activeTab === 'folders'
                 ? 'bg-[#2DD4BF]/20 border-[#2DD4BF]/60 text-[#5EEAD4]'
                 : 'bg-[#0E2429] hover:bg-[#133138] border-[#2DD4BF]/35 text-[#5EEAD4]'
             }`}
             title={isAr ? 'رفع رابط فولدر للزر العائم' : 'Upload folder download link'}
           >
-            <FolderPlus className="w-4 h-4" />
-            <span>{isAr ? `رفع رابط فولدر (${folders.length})` : `Folder Links (${folders.length})`}</span>
+            <FolderPlus className="w-4 h-4 shrink-0" />
+            <span>{isAr ? `الفولدرات (${folders.length})` : `Folders (${folders.length})`}</span>
           </button>
 
           <button
             type="button"
             disabled={isMergingAll || unmergedCount === 0}
             onClick={onMergeAll}
-            className="h-9 px-4 rounded-lg bg-[#0E2429] hover:bg-[#133138] text-[#5EEAD4] border border-[#2DD4BF]/35 font-brand text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] sm:h-9 px-3 sm:px-4 rounded-lg bg-[#0E2429] hover:bg-[#133138] text-[#5EEAD4] border border-[#2DD4BF]/35 font-brand text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
           >
             {isMergingAll ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
             ) : (
-              <Code2 className="w-4 h-4" />
+              <Code2 className="w-4 h-4 shrink-0" />
             )}
             <span>MERGE ALL ({unmergedCount})</span>
           </button>
@@ -740,7 +765,7 @@ export function DevDashboard({
             type="button"
             disabled={isOptimizingAll || unoptimizedCount === 0}
             onClick={handleOptimizeAll}
-            className="h-9 px-3.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-xs font-semibold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] sm:h-9 px-3 sm:px-3.5 rounded-lg bg-emerald-500/12 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-45 whitespace-nowrap cursor-pointer"
             title={
               isAr
                 ? 'ضغط الفيديوهات غير المضغوطة بخوارزمية SSIM مع الحفاظ على الجودة'
@@ -748,59 +773,22 @@ export function DevDashboard({
             }
           >
             {isOptimizingAll ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
             )}
             <span>
               {isAr ? `ضغط ذكي (${unoptimizedCount})` : `Optimize (${unoptimizedCount})`}
             </span>
           </button>
 
-          <div className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 h-9 text-xs text-emerald-200">
-            <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
-              {firebaseUser?.email || ADMIN_EMAIL}
-            </span>
-            {firebaseUser && !isFirebaseAdminUser(firebaseUser) && !firebaseUser.emailVerified && (
-              <>
-                <button
-                  type="button"
-                  disabled={verifyingEmailBusy}
-                  onClick={handleResendAdminVerification}
-                  className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer"
-                  title={isAr ? 'إرسال رابط تأكيد البريد لتمكين الحفظ على Firebase' : 'Verify email for Firestore admin writes'}
-                >
-                  {isAr ? 'تأكيد البريد' : 'Verify'}
-                </button>
-                <button
-                  type="button"
-                  disabled={verifyingEmailBusy}
-                  onClick={handleRefreshAdminStatus}
-                  className="p-1 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
-                  title={isAr ? 'تحديث حالة التأكيد' : 'Refresh status'}
-                >
-                  <RefreshCw className={`w-3 h-3 ${verifyingEmailBusy ? 'animate-spin' : ''}`} />
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={handleAdminSignOut}
-              className="p-1 rounded hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 cursor-pointer"
-              title={isAr ? 'تسجيل الخروج من لوحة التحكم' : 'Sign out of admin dashboard'}
-            >
-              <LogOut className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
           <button
             type="button"
             onClick={handleExportBackup}
-            className="h-9 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] sm:h-9 px-3 sm:px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-[#2DD4BF]" />
-            <span>{isAr ? 'تصدير نسخة احتياطية' : 'Export Backup'}</span>
+            <Download className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
+            <span>{isAr ? 'تصدير نسخة' : 'Export Backup'}</span>
           </button>
 
           <input
@@ -814,22 +802,63 @@ export function DevDashboard({
             type="button"
             disabled={importing}
             onClick={() => backupInputRef.current?.click()}
-            className="h-9 px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] sm:h-9 px-3 sm:px-3.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] text-slate-200 text-[11px] sm:text-xs font-medium inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer"
           >
             {importing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF]" />
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2DD4BF] shrink-0" />
             ) : (
-              <Upload className="w-3.5 h-3.5 text-[#2DD4BF]" />
+              <Upload className="w-3.5 h-3.5 text-[#2DD4BF] shrink-0" />
             )}
             <span>{isAr ? 'استيراد نسخة' : 'Import Backup'}</span>
           </button>
 
+          <div className="col-span-2 sm:col-span-1 flex flex-wrap items-center justify-between sm:justify-start gap-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-2.5 min-h-[40px] sm:h-9 text-xs text-emerald-200 min-w-0">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Mail className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span className="font-code text-[11px] truncate max-w-[180px]" dir="ltr">
+                {firebaseUser?.email || ADMIN_EMAIL}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {firebaseUser && !isFirebaseAdminUser(firebaseUser) && !firebaseUser.emailVerified && (
+                <>
+                  <button
+                    type="button"
+                    disabled={verifyingEmailBusy}
+                    onClick={handleResendAdminVerification}
+                    className="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-[10px] font-bold text-amber-200 cursor-pointer"
+                    title={isAr ? 'إرسال رابط تأكيد البريد لتمكين الحفظ على Firebase' : 'Verify email for Firestore admin writes'}
+                  >
+                    {isAr ? 'تأكيد البريد' : 'Verify'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={verifyingEmailBusy}
+                    onClick={handleRefreshAdminStatus}
+                    className="p-1 rounded hover:bg-white/10 text-amber-200 cursor-pointer"
+                    title={isAr ? 'تحديث حالة التأكيد' : 'Refresh status'}
+                  >
+                    <RefreshCw className={`w-3 h-3 ${verifyingEmailBusy ? 'animate-spin' : ''}`} />
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleAdminSignOut}
+                className="p-1 rounded hover:bg-rose-500/20 text-slate-300 hover:text-rose-300 cursor-pointer"
+                title={isAr ? 'تسجيل الخروج من لوحة التحكم' : 'Sign out of admin dashboard'}
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
           {gifts.length > 0 && (
-            <div className="inline-flex items-center rounded-lg border border-rose-500/30 bg-rose-500/[0.06] p-0.5 gap-1">
+            <div className="col-span-2 sm:col-span-1 grid grid-cols-2 sm:inline-flex items-center rounded-lg border border-rose-500/30 bg-rose-500/[0.06] p-0.5 gap-1">
               <button
                 type="button"
                 onClick={() => setAtomicUnlocked((prev) => !prev)}
-                className={`h-8 px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                className={`min-h-[36px] sm:h-8 px-2.5 rounded-md text-[11px] sm:text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
                   atomicUnlocked
                     ? 'bg-amber-400/20 text-amber-200 border border-amber-400/40'
                     : 'text-slate-300 hover:text-white hover:bg-white/[0.06]'
@@ -841,9 +870,9 @@ export function DevDashboard({
                 }
               >
                 {atomicUnlocked ? (
-                  <Unlock className="w-3.5 h-3.5 text-amber-300" />
+                  <Unlock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 ) : (
-                  <Lock className="w-3.5 h-3.5 text-slate-400" />
+                  <Lock className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                 )}
                 <span>{atomicUnlocked ? (isAr ? 'مفتوح' : 'Unlocked') : isAr ? 'القفل الذري' : 'Atomic Lock'}</span>
               </button>
@@ -855,9 +884,9 @@ export function DevDashboard({
                   setAtomicConfirmChecked(false);
                   setAtomicModalOpen(true);
                 }}
-                className="h-8 px-3 rounded-md bg-rose-600 hover:bg-rose-500 disabled:bg-rose-950/50 disabled:text-rose-300/40 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
+                className="min-h-[36px] sm:h-8 px-3 rounded-md bg-rose-600 hover:bg-rose-500 disabled:bg-rose-950/50 disabled:text-rose-300/40 text-white text-[11px] sm:text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-colors disabled:cursor-not-allowed whitespace-nowrap cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
                 <span>{isAr ? `حذف الكل (${gifts.length})` : `Delete All (${gifts.length})`}</span>
               </button>
             </div>
@@ -865,91 +894,91 @@ export function DevDashboard({
         </div>
       </div>
 
-      {/* Tabs */}
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#0A101B] border border-white/[0.08]">
+      {/* Tabs — responsive grid on mobile so all 7 tabs & buttons appear completely */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-1.5 p-1.5 rounded-xl bg-[#0A101B] border border-white/[0.08] w-full sm:w-auto">
           <button
             type="button"
-            onClick={() => setActiveTab('gifts')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('gifts')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center whitespace-nowrap cursor-pointer ${
               activeTab === 'gifts'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
             {isAr ? `إدارة الهدايا (${gifts.length})` : `Gifts (${gifts.length})`}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('categories')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('categories')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center whitespace-nowrap cursor-pointer ${
               activeTab === 'categories'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
             {isAr ? `التصنيفات (${categories.length})` : `Categories (${categories.length})`}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('links')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('links')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'links'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
-            <Link2 className="w-3.5 h-3.5" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? 'الضغط وروابط البث' : 'Compression & Links'}</span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('folders')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('folders')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'folders'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
-            <FolderPlus className="w-3.5 h-3.5" />
+            <FolderPlus className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? `روابط الفولدرات (${folders.length})` : `Folders (${folders.length})`}</span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('manifest')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('manifest')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'manifest'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
-            <FileJson className="w-3.5 h-3.5" />
+            <FileJson className="w-3.5 h-3.5 shrink-0" />
             <span>
               {isAr ? `ملف الكود JSON (${manifest.length})` : `Code Manifest (${manifest.length})`}
             </span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('codes')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('codes')}
+            className={`min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'codes'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
-            <KeyRound className="w-3.5 h-3.5" />
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? 'أكواد التفعيل' : 'Activation Codes'}</span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('users')}
-            className={`px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+            onClick={() => selectTab('users')}
+            className={`col-span-2 sm:col-span-1 min-h-[38px] sm:min-h-0 px-2.5 sm:px-3.5 py-2 sm:py-1.5 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
               activeTab === 'users'
                 ? 'accent-gradient-bg text-[#04120F]'
-                : 'text-slate-300 hover:text-white'
+                : 'text-slate-300 hover:text-white bg-white/[0.02] sm:bg-transparent'
             }`}
           >
-            <Users className="w-3.5 h-3.5" />
+            <Users className="w-3.5 h-3.5 shrink-0" />
             <span>{isAr ? 'الحسابات والأدمن' : 'Users & Admins'}</span>
           </button>
         </div>
@@ -1878,7 +1907,7 @@ export function DevDashboard({
 
       {/* TAB 5: STUDIO ACTIVATION CODES */}
       {activeTab === 'codes' && (
-        <AdminCodesPanel lang={lang} isDevMode onNotify={onNotify} />
+        <AdminCodesPanel lang={lang} isDevMode={isDevMode} onNotify={onNotify} />
       )}
 
       {/* TAB 6: USER ACCOUNTS & ADMIN DELEGATION */}

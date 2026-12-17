@@ -788,7 +788,7 @@ export default function App() {
       {/* Top Navigation Bar (hidden during full-page Effects Studio mode) */}
       {activeView !== 'effects-studio' && (
       <header className="sticky top-0 z-30 bg-[#070B14]/92 backdrop-blur-md border-b border-white/[0.06]">
-        <div className="h-12 sm:h-16 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-6">
+        <div className="min-h-12 sm:h-16 px-2.5 sm:px-6 py-1.5 sm:py-0 flex flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-6">
           {/* Zone 1: Brand Logo + Mobile Sidebar Button */}
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink-0">
             {activeView === 'showcase' && (
@@ -864,7 +864,7 @@ export default function App() {
           </nav>
 
           {/* Zone 3: ID Search & Download + Language Toggle + Gift Box Trigger */}
-          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center justify-end gap-1 sm:gap-2.5 shrink-0 max-w-full">
             {canShowDashboard && (
               <button
                 type="button"
@@ -1050,7 +1050,7 @@ export default function App() {
           </div>
         </div>
       ) : activeView === 'dashboard' && canShowDashboard ? (
-        <main className="flex-1">
+        <main className="flex-1 min-w-0 w-full">
           {!isAdminAuthorized ? (
             <div className="max-w-md mx-auto px-4 py-12">
               <div className="rounded-2xl bg-[#0A101B] border border-[#2DD4BF]/30 p-6 shadow-2xl">
@@ -1085,6 +1085,8 @@ export default function App() {
                 manifest={manifest}
                 folders={folders}
                 initialTab={dashboardTab}
+                isDevMode={isTrueDevEnv}
+                onTabChange={setDashboardTab}
                 cdnBaseUrl={library?.cdnBaseUrl}
                 stats={library?.stats}
                 mergingIds={mergingIds}
@@ -1585,6 +1587,7 @@ export default function App() {
             onOpenStudio={openEffectsStudio}
             onOpenDashboard={() => {
               setActivationModalOpen(false);
+              setDashboardTab('codes');
               setActiveView('dashboard');
             }}
             onNotify={notify}

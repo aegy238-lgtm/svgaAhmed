@@ -563,6 +563,106 @@ export interface ConvertStudioParams {
   outputDir: string;
 }
 
+function formatFfmpegError(stderr: string): string {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        Boolean(l) &&
+        !l.startsWith('ffmpeg version') &&
+        !l.startsWith('built with') &&
+        !l.startsWith('configuration:') &&
+        !l.startsWith('lib'),
+    );
+  const tail = lines.slice(-4).join(' · ');
+  return tail.slice(0, 260) || 'خطأ غير متوقع في محرك FFmpeg';
+}
+
+function isWebpFile(filePath: string): boolean {
+  try {
+    const fd = fs.openSync(filePath, 'r');
+    const hdr = Buffer.alloc(12);
+    const bytesRead = fs.readSync(fd, hdr, 0, 12, 0);
+    fs.closeSync(fd);
+    return (
+      bytesRead >= 12 &&
+      hdr.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      hdr.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  } catch {
+    return filePath.toLowerCase().endsWith('.webp');
+  }
+}
+
+async function decodeWebpWithImageMagick(
+  inputPath: string,
+  outputDir: string,
+): Promise<{
+  framesDir: string;
+  fps: number;
+  durationSec: number;
+  width?: number;
+  height?: number;
+}> {
+  const framesDir = path.join(outputDir, 'webp_decoded_frames');
+  fs.mkdirSync(framesDir, {recursive: true});
+
+  let delaysCs: number[] = [];
+  let imgW: number | undefined;
+  let imgH: number | undefined;
+  try {
+    const idRes = await runCommand(
+      'identify',
+      ['-format', '%T|%w|%h\n', inputPath],
+      30000,
+    );
+    if (idRes.code === 0 && idRes.stdout) {
+      const rows = idRes.stdout
+        .split(/\r?\n/)
+        .map((r) => r.trim())
+        .filter(Boolean);
+      for (const row of rows) {
+        const [tStr, wStr, hStr] = row.split('|');
+        const t = Number(tStr);
+        delaysCs.push(Number.isFinite(t) && t > 0 ? t : 8);
+        if (!imgW && Number(wStr) > 0) imgW = Number(wStr);
+        if (!imgH && Number(hStr) > 0) imgH = Number(hStr);
+      }
+    }
+  } catch {
+    delaysCs = [];
+  }
+
+  const convRes = await runCommand(
+    'convert',
+    [inputPath, '-coalesce', '-scene', '1', path.join(framesDir, 'frame_%05d.png')],
+    120000,
+  );
+
+  const generated = fs
+    .readdirSync(framesDir)
+    .filter((f) => f.endsWith('.png'))
+    .sort();
+  if (convRes.code !== 0 || generated.length === 0) {
+    throw new Error(
+      `تعذر فك إطارات ملف WebP: ${convRes.stderr.split('\n').slice(-2).join(' ').slice(0, 180)}`,
+    );
+  }
+
+  const totalCs =
+    delaysCs.length > 0
+      ? delaysCs.reduce((acc, v) => acc + v, 0)
+      : generated.length * 8;
+  const durationSec = Math.max(0.2, Number((totalCs / 100).toFixed(2)));
+  const fps =
+    generated.length > 1
+      ? Math.max(6, Math.min(60, Math.round(generated.length / durationSec)))
+      : 24;
+
+  return {framesDir, fps, durationSec, width: imgW, height: imgH};
+}
+
 export async function convertStudioEffect(params: ConvertStudioParams): Promise<{
   outputPath: string;
   fileName: string;
@@ -571,8 +671,8 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
   durationSec?: number;
 }> {
   const {
-    sourcePath,
-    framesDir,
+    sourcePath: rawSourcePath,
+    framesDir: rawFramesDir,
     sourceFormat,
     targetFormat,
     audioPath,
@@ -586,7 +686,39 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     outputDir,
   } = params;
 
+  let sourcePath = rawSourcePath;
+  let framesDir = rawFramesDir;
+  let effectiveFps = fps;
+  let preDecodedDurationSec: number | undefined;
+  let preDecodedWidth: number | undefined;
+  let preDecodedHeight: number | undefined;
+
+  // FFmpeg 4.x fails on animated RIFF WebP chunks — decode cleanly via ImageMagick coalesce
+  if (
+    !framesDir &&
+    sourcePath &&
+    (sourceFormat === 'webp' || sourcePath.toLowerCase().endsWith('.webp') || isWebpFile(sourcePath))
+  ) {
+    const decoded = await decodeWebpWithImageMagick(sourcePath, outputDir);
+    framesDir = decoded.framesDir;
+    if (preserveOriginalTiming) {
+      effectiveFps = decoded.fps;
+    }
+    preDecodedDurationSec = decoded.durationSec;
+    preDecodedWidth = decoded.width;
+    preDecodedHeight = decoded.height;
+    sourcePath = undefined;
+  }
+
   const isFromFrames = Boolean(framesDir);
+
+  let frameInputExt: 'webp' | 'png' = 'png';
+  if (framesDir && fs.existsSync(framesDir)) {
+    const frameFiles = fs.readdirSync(framesDir);
+    if (frameFiles.some((f) => f.endsWith('.webp')) && !frameFiles.some((f) => f.endsWith('.png'))) {
+      frameInputExt = 'webp';
+    }
+  }
 
   let probe: MediaProbeResult | null = null;
   if (sourcePath) {
@@ -594,6 +726,18 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       probe = await probeMediaFile(sourcePath);
     } catch {
       probe = null;
+    }
+  }
+
+  let audioProbe: MediaProbeResult | null = null;
+  if (audioPath) {
+    try {
+      audioProbe = await probeMediaFile(audioPath);
+    } catch {
+      audioProbe = null;
+    }
+    if (audioProbe && !audioProbe.hasAudio) {
+      throw new Error('ملف الصوت المرفوع لا يحتوي على مسار صوتي صالح');
     }
   }
 
@@ -606,10 +750,13 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       Boolean(sourceBoxMeta));
 
   const resolvedSourceFps =
-    probe?.fps && probe.fps >= 4 && probe.fps <= 60 ? probe.fps : fps;
+    probe?.fps && probe.fps >= 4 && probe.fps <= 60 ? probe.fps : effectiveFps;
   const safeFps = Math.max(
     6,
-    Math.min(60, Math.round(preserveOriginalTiming && !isFromFrames ? resolvedSourceFps : fps)),
+    Math.min(
+      60,
+      Math.round(preserveOriginalTiming && !isFromFrames ? resolvedSourceFps : effectiveFps),
+    ),
   );
   const safeScale = Math.max(0.25, Math.min(1, Number(scalePercent || 100) / 100));
 
@@ -626,6 +773,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       proresQ: string;
       svgaMaxDim: number;
       svgaDeflateLevel: number;
+      rasterMaxDim: number;
     }
   > = {
     high: {
@@ -639,6 +787,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       proresQ: '4',
       svgaMaxDim: 840,
       svgaDeflateLevel: 6,
+      rasterMaxDim: 1080,
     },
     balanced: {
       crf: '24',
@@ -651,6 +800,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       proresQ: '9',
       svgaMaxDim: 640,
       svgaDeflateLevel: 7,
+      rasterMaxDim: 800,
     },
     compact: {
       crf: '29',
@@ -663,6 +813,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       proresQ: '15',
       svgaMaxDim: 480,
       svgaDeflateLevel: 9,
+      rasterMaxDim: 600,
     },
     ultra: {
       crf: '33',
@@ -675,9 +826,14 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       proresQ: '22',
       svgaMaxDim: 360,
       svgaDeflateLevel: 9,
+      rasterMaxDim: 450,
     },
   };
   const comp = compressionMap[compressionLevel] ?? compressionMap.balanced;
+
+  const hasKnownDimensions = Boolean(
+    (probe?.width && probe?.height) || (sourceBoxMeta?.videoWidth && sourceBoxMeta?.videoHeight),
+  );
 
   const resolveSplitRects = (): {
     rx: number;
@@ -689,8 +845,8 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     aw: number;
     ah: number;
   } => {
-    const srcW = probe?.width || sourceBoxMeta?.videoWidth || 720;
-    const srcH = probe?.height || sourceBoxMeta?.videoHeight || 720;
+    const srcW = probe?.width || sourceBoxMeta?.videoWidth || preDecodedWidth || 720;
+    const srcH = probe?.height || sourceBoxMeta?.videoHeight || preDecodedHeight || 720;
 
     if (dualLayout === 'auto' && sourceBoxMeta) {
       let [rx, ry, rw, rh] = sourceBoxMeta.rgbFrame;
@@ -703,6 +859,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       ay = Math.max(0, Math.min(srcH - 2, Math.round(ay)));
       aw = Math.max(2, Math.min(srcW - ax, Math.round(aw)));
       ah = Math.max(2, Math.min(srcH - ay, Math.round(ah)));
+      rw = Math.max(2, Math.floor(rw / 2) * 2);
+      rh = Math.max(2, Math.floor(rh / 2) * 2);
+      aw = Math.max(2, Math.floor(aw / 2) * 2);
+      ah = Math.max(2, Math.floor(ah / 2) * 2);
       return {rx, ry, rw, rh, ax, ay, aw, ah};
     }
 
@@ -722,13 +882,56 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     return {rx: 0, ry: 0, rw: halfW, rh: srcH, ax: halfW, ay: 0, aw: srcW - halfW, ah: srcH};
   };
 
+  const resolveSymbolicSplitExpr = () => {
+    const halfW = 'trunc(iw/4)*2';
+    const halfH = 'trunc(ih/4)*2';
+    const fullW = 'trunc(iw/2)*2';
+    const fullH = 'trunc(ih/2)*2';
+    if (dualLayout === 'alpha-left') {
+      return {
+        rgbCrop: `crop=${halfW}:${fullH}:${halfW}:0`,
+        alphaCrop: `crop=${halfW}:${fullH}:0:0`,
+      };
+    }
+    if (dualLayout === 'rgb-top') {
+      return {
+        rgbCrop: `crop=${fullW}:${halfH}:0:0`,
+        alphaCrop: `crop=${fullW}:${halfH}:0:${halfH}`,
+      };
+    }
+    if (dualLayout === 'alpha-top') {
+      return {
+        rgbCrop: `crop=${fullW}:${halfH}:0:${halfH}`,
+        alphaCrop: `crop=${fullW}:${halfH}:0:0`,
+      };
+    }
+    if (dualLayout === 'auto') {
+      return {
+        rgbCrop: `crop='if(gte(iw,ih),${halfW},${fullW})':'if(gte(iw,ih),${fullH},${halfH})':0:0`,
+        alphaCrop: `crop='if(gte(iw,ih),${halfW},${fullW})':'if(gte(iw,ih),${fullH},${halfH})':'if(gte(iw,ih),${halfW},0)':'if(gte(iw,ih),0,${halfH})'`,
+      };
+    }
+    return {
+      rgbCrop: `crop=${halfW}:${fullH}:0:0`,
+      alphaCrop: `crop=${halfW}:${fullH}:${halfW}:0`,
+    };
+  };
+
   const getSplitDeconstructFilter = (): string => {
+    if (!hasKnownDimensions && !sourceBoxMeta) {
+      const sym = resolveSymbolicSplitExpr();
+      return `[0:v]split=2[sr][sa];[sr]${sym.rgbCrop},format=rgba[rgb];[sa]${sym.alphaCrop},format=gray[alpha];[rgb][alpha]alphamerge,format=rgba`;
+    }
     const {rx, ry, rw, rh, ax, ay, aw, ah} = resolveSplitRects();
     const alphaScale = aw !== rw || ah !== rh ? `,scale=${rw}:${rh}:flags=bicubic` : '';
     return `[0:v]split=2[sr][sa];[sr]crop=${rw}:${rh}:${rx}:${ry},format=rgba[rgb];[sa]crop=${aw}:${ah}:${ax}:${ay}${alphaScale},format=gray[alpha];[rgb][alpha]alphamerge,format=rgba`;
   };
 
   const getSplitRgbOnlyFilter = (): string => {
+    if (!hasKnownDimensions && !sourceBoxMeta) {
+      const sym = resolveSymbolicSplitExpr();
+      return `[0:v]${sym.rgbCrop}`;
+    }
     const {rx, ry, rw, rh} = resolveSplitRects();
     return `[0:v]crop=${rw}:${rh}:${rx}:${ry}`;
   };
@@ -737,6 +940,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     safeScale < 0.99
       ? `scale=trunc(iw*${safeScale.toFixed(2)}/2)*2:trunc(ih*${safeScale.toFixed(2)}/2)*2:flags=lanczos`
       : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+
+  const rasterScaleExpr =
+    `scale='min(iw*${safeScale.toFixed(2)},${comp.rasterMaxDim})':'min(ih*${safeScale.toFixed(2)},${comp.rasterMaxDim})':force_original_aspect_ratio=decrease:flags=lanczos,` +
+    `scale=trunc(iw/2)*2:trunc(ih/2)*2`;
 
   const fpsStep = !preserveOriginalTiming && !isFromFrames ? `,fps=${safeFps}` : '';
 
@@ -747,8 +954,15 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
     const args: string[] = ['-y'];
     if (isFromFrames && framesDir) {
-      const exactFrameFps = Math.max(6, Math.min(60, Number(fps) || 24));
-      args.push('-framerate', String(exactFrameFps), '-i', path.join(framesDir, 'frame_%05d.png'));
+      const exactFrameFps = Math.max(6, Math.min(60, Number(effectiveFps) || 24));
+      args.push(
+        '-start_number',
+        '1',
+        '-framerate',
+        String(exactFrameFps),
+        '-i',
+        path.join(framesDir, `frame_%05d.${frameInputExt}`),
+      );
     } else if (sourcePath) {
       args.push('-i', sourcePath);
     } else {
@@ -760,10 +974,11 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       `scale='min(iw*${safeScale.toFixed(2)},${comp.svgaMaxDim})':'min(ih*${safeScale.toFixed(2)},${comp.svgaMaxDim})':force_original_aspect_ratio=decrease:flags=lanczos,` +
       `scale=trunc(iw/2)*2:trunc(ih/2)*2`;
     let targetSvgaFps = safeFps;
-    if (probe?.durationSec && probe.durationSec > 0) {
-      const estFrames = probe.durationSec * targetSvgaFps;
+    const estDuration = preDecodedDurationSec ?? probe?.durationSec;
+    if (estDuration && estDuration > 0) {
+      const estFrames = estDuration * targetSvgaFps;
       if (estFrames > 480) {
-        targetSvgaFps = Math.max(8, Number((480 / probe.durationSec).toFixed(2)));
+        targetSvgaFps = Math.max(8, Number((480 / estDuration).toFixed(2)));
       }
     }
     const svgaFpsFilter =
@@ -782,9 +997,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
     const ffRes = await runCommand('ffmpeg', args, 180000);
     if (ffRes.code !== 0) {
-      throw new Error(
-        `فشل استخراج إطارات SVGA: ${ffRes.stderr.split('\n').slice(-3).join(' ').slice(0, 220)}`,
-      );
+      throw new Error(`فشل استخراج إطارات SVGA: ${formatFfmpegError(ffRes.stderr)}`);
     }
 
     const pngNames = fs
@@ -797,11 +1010,11 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
     const pngPaths = pngNames.map((n) => path.join(svgaFramesDir, n));
     const firstFrameProbe = await probeMediaFile(pngPaths[0]);
-    const outW = firstFrameProbe.width || 360;
-    const outH = firstFrameProbe.height || 360;
+    const outW = firstFrameProbe.width || preDecodedWidth || 360;
+    const outH = firstFrameProbe.height || preDecodedHeight || 360;
     const finalFps =
-      probe?.durationSec && probe.durationSec > 0
-        ? Math.max(6, Math.round(pngPaths.length / probe.durationSec))
+      estDuration && estDuration > 0
+        ? Math.max(6, Math.round(pngPaths.length / estDuration))
         : Math.round(targetSvgaFps);
 
     const svgaBuf = buildSvgaFileBufferFromPngPaths(
@@ -819,7 +1032,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       fileName: `effect-svga-${Date.now()}.svga`,
       mimeType: 'application/octet-stream',
       extension: 'svga',
-      durationSec: probe?.durationSec ?? Number((pngPaths.length / Math.max(1, finalFps)).toFixed(2)),
+      durationSec: estDuration ?? Number((pngPaths.length / Math.max(1, finalFps)).toFixed(2)),
     };
   }
 
@@ -840,8 +1053,15 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
   const args: string[] = ['-y'];
 
   if (isFromFrames && framesDir) {
-    const exactFrameFps = Math.max(6, Math.min(60, Number(fps) || 24));
-    args.push('-framerate', String(exactFrameFps), '-i', path.join(framesDir, 'frame_%05d.png'));
+    const exactFrameFps = Math.max(6, Math.min(60, Number(effectiveFps) || 24));
+    args.push(
+      '-start_number',
+      '1',
+      '-framerate',
+      String(exactFrameFps),
+      '-i',
+      path.join(framesDir, `frame_%05d.${frameInputExt}`),
+    );
   } else if (sourcePath) {
     args.push('-i', sourcePath);
   } else {
@@ -878,15 +1098,28 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
   if (isTargetDual) {
     if (isSourceSplitVideo) {
-      // Direct RGB + Alpha crop/scale without RGBA roundtrip so VAP <-> YYEVA <-> DualChannel preserves crisp quality & alpha
-      const {rx, ry, rw, rh, ax, ay, aw, ah} = resolveSplitRects();
-      const outW = Math.max(2, Math.floor((rw * safeScale) / 2) * 2);
-      const outH = Math.max(2, Math.floor((rh * safeScale) / 2) * 2);
-      filterComplex =
-        `[0:v]split=2[sr][sa];` +
-        `[sr]crop=${rw}:${rh}:${rx}:${ry},scale=${outW}:${outH}:flags=lanczos${fpsStep},format=yuv420p[rgb];` +
-        `[sa]crop=${aw}:${ah}:${ax}:${ay},scale=${outW}:${outH}:flags=bicubic${fpsStep},format=yuv420p[alpha];` +
-        `[rgb][alpha]hstack=inputs=2[vout]`;
+      if (!hasKnownDimensions && !sourceBoxMeta) {
+        const sym = resolveSymbolicSplitExpr();
+        const symScale =
+          safeScale < 0.99
+            ? `,scale=trunc(iw*${safeScale.toFixed(2)}/2)*2:trunc(ih*${safeScale.toFixed(2)}/2)*2:flags=lanczos`
+            : ',scale=trunc(iw/2)*2:trunc(ih/2)*2';
+        filterComplex =
+          `[0:v]split=2[sr][sa];` +
+          `[sr]${sym.rgbCrop}${symScale}${fpsStep},format=yuv420p[rgb];` +
+          `[sa]${sym.alphaCrop}${symScale}${fpsStep},format=yuv420p[alpha];` +
+          `[rgb][alpha]hstack=inputs=2[vout]`;
+      } else {
+        // Direct RGB + Alpha crop/scale without RGBA roundtrip so VAP <-> YYEVA <-> DualChannel preserves crisp quality & alpha
+        const {rx, ry, rw, rh, ax, ay, aw, ah} = resolveSplitRects();
+        const outW = Math.max(2, Math.floor((rw * safeScale) / 2) * 2);
+        const outH = Math.max(2, Math.floor((rh * safeScale) / 2) * 2);
+        filterComplex =
+          `[0:v]split=2[sr][sa];` +
+          `[sr]crop=${rw}:${rh}:${rx}:${ry},scale=${outW}:${outH}:flags=lanczos${fpsStep},format=yuv420p[rgb];` +
+          `[sa]crop=${aw}:${ah}:${ax}:${ay},scale=${outW}:${outH}:flags=bicubic${fpsStep},format=yuv420p[alpha];` +
+          `[rgb][alpha]hstack=inputs=2[vout]`;
+      }
     } else {
       filterComplex =
         `[0:v]${scaleExpr}${fpsStep},format=rgba,split=2[r_in][a_in];` +
@@ -897,26 +1130,24 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
   } else if (targetFormat === 'gif') {
     const base = isSourceSplitVideo ? getSplitDeconstructFilter() : '[0:v]format=rgba';
     filterComplex =
-      `${base},${scaleExpr}${fpsStep},split[s0][s1];` +
+      `${base},${rasterScaleExpr}${fpsStep},split[s0][s1];` +
       `[s0]palettegen=max_colors=${comp.gifColors}:reserve_transparent=1:stats_mode=diff[p];` +
       `[s1][p]paletteuse=dither=${comp.gifDither}:alpha_threshold=128[vout]`;
   } else if (targetFormat === 'webp') {
     const base = isSourceSplitVideo ? getSplitDeconstructFilter() : '[0:v]format=rgba';
-    filterComplex = `${base},${scaleExpr}${fpsStep}[vout]`;
+    filterComplex = `${base},${rasterScaleExpr}${fpsStep}[vout]`;
   } else if (targetFormat === 'apng') {
     const base = isSourceSplitVideo ? getSplitDeconstructFilter() : '[0:v]format=rgba';
     if (comp.apngQuantizeColors !== null) {
       filterComplex =
-        `${base},${scaleExpr}${fpsStep},split[s0][s1];` +
+        `${base},${rasterScaleExpr}${fpsStep},split[s0][s1];` +
         `[s0]palettegen=max_colors=${comp.apngQuantizeColors}:reserve_transparent=1:stats_mode=diff[p];` +
         `[s1][p]paletteuse=dither=bayer:bayer_scale=2:alpha_threshold=128[vout]`;
     } else {
-      filterComplex = `${base},${scaleExpr}${fpsStep}[vout]`;
+      filterComplex = `${base},${rasterScaleExpr}${fpsStep}[vout]`;
     }
   } else if (targetFormat === 'mov' && movAlpha) {
-    const base = isSourceSplitVideo
-      ? getSplitDeconstructFilter()
-      : '[0:v]format=yuva444p10le';
+    const base = isSourceSplitVideo ? getSplitDeconstructFilter() : '[0:v]format=rgba';
     filterComplex = `${base},${scaleExpr}${fpsStep},format=yuva444p10le[vout]`;
   } else {
     if (isSourceSplitVideo) {
@@ -927,11 +1158,13 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
   }
 
   let targetAudioDurationSec: number | undefined;
-  if (isFromFrames && framesDir) {
-    const exactFrameFps = Math.max(6, Math.min(60, Number(fps) || 24));
+  if (preDecodedDurationSec && preDecodedDurationSec > 0) {
+    targetAudioDurationSec = preDecodedDurationSec;
+  } else if (isFromFrames && framesDir) {
+    const exactFrameFps = Math.max(6, Math.min(60, Number(effectiveFps) || 24));
     const frameCount = fs
       .readdirSync(framesDir)
-      .filter((f) => f.endsWith('.png')).length;
+      .filter((f) => f.endsWith(`.${frameInputExt}`)).length;
     if (frameCount > 0) {
       targetAudioDurationSec = frameCount / exactFrameFps;
     }
@@ -950,14 +1183,14 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
   args.push('-filter_complex', filterComplex, '-map', videoOutLabel);
 
   if (useExternalAudio) {
-    args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', comp.audioBitrate);
+    args.push('-map', '[aout]', '-c:a', 'aac', '-b:a', comp.audioBitrate, '-ac', '2', '-ar', '44100');
     if (targetAudioDurationSec && targetAudioDurationSec > 0) {
       args.push('-t', targetAudioDurationSec.toFixed(3));
     } else {
       args.push('-shortest');
     }
   } else if (useSourceAudio) {
-    args.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', comp.audioBitrate);
+    args.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', comp.audioBitrate, '-ac', '2', '-ar', '44100');
   } else {
     args.push('-an');
   }
@@ -1041,9 +1274,7 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
   const ffRes = await runCommand('ffmpeg', args, 300000);
   if (ffRes.code !== 0 || !fs.existsSync(outPath)) {
-    throw new Error(
-      `فشل التحويل بواسطة FFmpeg: ${ffRes.stderr.split('\n').slice(-4).join(' ').slice(0, 240)}`,
-    );
+    throw new Error(`فشل التحويل بواسطة FFmpeg: ${formatFfmpegError(ffRes.stderr)}`);
   }
 
   let outProbe: MediaProbeResult | null = null;
@@ -1061,7 +1292,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
       const renderH = vidH;
       const framesTotal = Math.max(
         1,
-        Math.round((outProbe?.durationSec || probe?.durationSec || 2) * (outProbe?.fps || safeFps)),
+        Math.round(
+          (outProbe?.durationSec || preDecodedDurationSec || probe?.durationSec || 2) *
+            (outProbe?.fps || safeFps),
+        ),
       );
       const rawBuf = fs.readFileSync(outPath);
       const taggedBuf = injectMp4AlphaAtom(
@@ -1084,6 +1318,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     fileName: `effect-${labelStamp}-${Date.now()}.${targetInfo.ext}`,
     mimeType: targetInfo.mime,
     extension: targetInfo.ext,
-    durationSec: outProbe?.durationSec ?? probe?.durationSec,
+    durationSec:
+      outProbe?.durationSec ??
+      preDecodedDurationSec ??
+      probe?.durationSec ??
+      targetAudioDurationSec,
   };
 }

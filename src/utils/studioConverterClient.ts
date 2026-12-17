@@ -10,7 +10,7 @@ import type {
 import {resolveRemoteEffectProxyUrl} from './effectFormats';
 import {
   authorizeStudioClientExport,
-  getStudioAuthHeaders,
+  getStudioAuthHeadersAsync,
 } from './studioActivationClient';
 
 export class ActivationRequiredError extends Error {
@@ -293,22 +293,40 @@ function quantizeCanvasColorStep(
   ctx.putImageData(img, 0, 0);
 }
 
-function canvasToPngBytes(
+async function canvasToEncodedBytes(
   canvas: HTMLCanvasElement,
   colorStep = 1,
-): Promise<Uint8Array> {
+  mimeType: 'image/png' | 'image/webp' = 'image/png',
+): Promise<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> {
   if (colorStep > 1) {
     quantizeCanvasColorStep(canvas, colorStep);
   }
   return new Promise((resolve, reject) => {
-    canvas.toBlob(async (blob) => {
-      if (!blob) {
-        reject(new Error('تعذر التقاط إطار PNG'));
-        return;
-      }
-      resolve(new Uint8Array(await blob.arrayBuffer()));
-    }, 'image/png');
+    canvas.toBlob(
+      async (blob) => {
+        if (!blob) {
+          reject(new Error('تعذر التقاط إطار الصورة'));
+          return;
+        }
+        const resolvedMime: 'image/png' | 'image/webp' =
+          blob.type === 'image/webp' ? 'image/webp' : 'image/png';
+        resolve({
+          bytes: new Uint8Array(await blob.arrayBuffer()),
+          mimeType: resolvedMime,
+        });
+      },
+      mimeType,
+      mimeType === 'image/webp' ? 0.94 : undefined,
+    );
   });
+}
+
+async function canvasToPngBytes(
+  canvas: HTMLCanvasElement,
+  colorStep = 1,
+): Promise<Uint8Array> {
+  const res = await canvasToEncodedBytes(canvas, colorStep, 'image/png');
+  return res.bytes;
 }
 
 function scaleDimensions(
@@ -420,9 +438,10 @@ async function captureRgbaFramesFromItem(params: {
   maxDim: number;
   colorStep: number;
   maxFramesCap: number;
+  frameMime?: 'image/png' | 'image/webp';
   onProgress?: (pct: number) => void;
 }): Promise<{
-  frames: Uint8Array[];
+  frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}>;
   width: number;
   height: number;
   exportFps: number;
@@ -437,6 +456,7 @@ async function captureRgbaFramesFromItem(params: {
     maxDim,
     colorStep,
     maxFramesCap,
+    frameMime = 'image/png',
     onProgress,
   } = params;
 
@@ -451,7 +471,7 @@ async function captureRgbaFramesFromItem(params: {
       const ctx = canvas.getContext('2d')!;
       const exportFps = fpsMode === 'original' ? 24 : Math.max(8, Math.min(60, fps));
       const total = Math.max(12, Math.round(2 * exportFps));
-      const frames: Uint8Array[] = [];
+      const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
       for (let i = 0; i < total; i += 1) {
         const angle = (i / total) * Math.PI * 2;
         ctx.clearRect(0, 0, dims.w, dims.h);
@@ -477,7 +497,7 @@ async function captureRgbaFramesFromItem(params: {
         ctx.fillStyle = '#FFFFFF';
         ctx.fillText('PAG', 0, 0);
         ctx.restore();
-        frames.push(await canvasToPngBytes(canvas, colorStep));
+        frames.push(await canvasToEncodedBytes(canvas, colorStep, frameMime));
         onProgress?.((i + 1) / total);
       }
       return {frames, width: dims.w, height: dims.h, exportFps, durationSec: 2};
@@ -526,17 +546,28 @@ async function captureRgbaFramesFromItem(params: {
       totalFrames = maxFramesCap;
       exportFps = Math.max(6, Number((totalFrames / durationSec).toFixed(2)));
     }
-    const frames: Uint8Array[] = [];
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
 
     try {
       for (let i = 0; i < totalFrames; i += 1) {
-        pagView.setProgress(totalFrames > 1 ? i / (totalFrames - 1) : 0);
+        pagView.setProgress(totalFrames > 1 ? Math.min(0.998, i / (totalFrames - 1)) : 0);
         await pagView.flush();
-        const bmp = await pagView.makeSnapshot();
         outCtx.clearRect(0, 0, dims.w, dims.h);
-        outCtx.drawImage(bmp, 0, 0, dims.w, dims.h);
-        bmp.close();
-        frames.push(await canvasToPngBytes(outCanvas, colorStep));
+        let captured = false;
+        try {
+          const bmp = await pagView.makeSnapshot();
+          if (bmp) {
+            outCtx.drawImage(bmp, 0, 0, dims.w, dims.h);
+            bmp.close?.();
+            captured = true;
+          }
+        } catch {
+          captured = false;
+        }
+        if (!captured) {
+          outCtx.drawImage(glCanvas, 0, 0, dims.w, dims.h);
+        }
+        frames.push(await canvasToEncodedBytes(outCanvas, colorStep, frameMime));
         onProgress?.((i + 1) / totalFrames);
       }
     } finally {
@@ -558,13 +589,21 @@ async function captureRgbaFramesFromItem(params: {
   if (item.format === 'lottie') {
     let data = item.lottieData;
     if (!data && item.file) {
-      data = JSON.parse(await item.file.text()) as Record<string, unknown>;
+      try {
+        data = JSON.parse(await item.file.text()) as Record<string, unknown>;
+      } catch {
+        throw new Error('ملف .lottie المضغوط غير مدعوم مباشرة — يرجى تصدير/رفع ملف Lottie JSON');
+      }
     } else if (!data && item.url) {
       const r = await fetch(resolveRemoteEffectProxyUrl(item.url));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      data = (await r.json()) as Record<string, unknown>;
+      try {
+        data = (await r.json()) as Record<string, unknown>;
+      } catch {
+        throw new Error('ملف Lottie غير صالح للتحويل — تأكد من صيغة JSON');
+      }
     }
-    if (!data) throw new Error('بيانات Lottie غير متاحة');
+    if (!data) throw new Error('بيانات Lottie غير متاحة — إذا كان الملف بصيغة .lottie مضغوط يرجى رفعه كـ JSON');
 
     const rawW = Number(data.w || 400);
     const rawH = Number(data.h || 400);
@@ -579,13 +618,22 @@ async function captureRgbaFramesFromItem(params: {
       loop: false,
       autoplay: false,
       animationData: structuredClone(data),
+      rendererSettings: {
+        clearCanvas: true,
+        dpr: 1,
+      } as unknown as Record<string, unknown>,
     });
 
-    const frames: Uint8Array[] = [];
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = dims.w;
+    outCanvas.height = dims.h;
+    const outCtx = outCanvas.getContext('2d')!;
+
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
     let exportFps = 24;
     let durationSec = 2;
     try {
-      await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 80));
       const totalAnimFrames = Math.max(1, anim.totalFrames || 60);
       const sourceFr = Math.max(6, Math.min(60, Number(data.fr || 30)));
       durationSec = Math.max(0.25, totalAnimFrames / sourceFr);
@@ -608,7 +656,13 @@ async function captureRgbaFramesFromItem(params: {
         const targetFrame =
           exportCount > 1 ? (i / (exportCount - 1)) * (totalAnimFrames - 1) : 0;
         anim.goToAndStop(targetFrame, true);
-        frames.push(await canvasToPngBytes(innerCanvas, colorStep));
+        if (innerCanvas.width !== dims.w || innerCanvas.height !== dims.h) {
+          outCtx.clearRect(0, 0, dims.w, dims.h);
+          outCtx.drawImage(innerCanvas, 0, 0, dims.w, dims.h);
+          frames.push(await canvasToEncodedBytes(outCanvas, colorStep, frameMime));
+        } else {
+          frames.push(await canvasToEncodedBytes(innerCanvas, colorStep, frameMime));
+        }
         onProgress?.((i + 1) / exportCount);
       }
     } finally {
@@ -643,13 +697,17 @@ async function captureRgbaFramesFromItem(params: {
     }
     if (!url) throw new Error('مصدر SVGA غير متاح');
 
-    const entity = await new Promise<VideoEntity>((resolve, reject) => {
-      const parser = new Parser();
-      parser.load(url!, resolve, (err) =>
-        reject(err instanceof Error ? err : new Error('تعذر فك ملف SVGA')),
-      );
-    });
-    if (tempBlobUrl) URL.revokeObjectURL(tempBlobUrl);
+    let entity: VideoEntity;
+    try {
+      entity = await new Promise<VideoEntity>((resolve, reject) => {
+        const parser = new Parser();
+        parser.load(url!, resolve, (err) =>
+          reject(err instanceof Error ? err : new Error('تعذر فك ملف SVGA')),
+        );
+      });
+    } finally {
+      if (tempBlobUrl) URL.revokeObjectURL(tempBlobUrl);
+    }
 
     const dims = scaleDimensions(
       Number(entity.videoSize?.width || 360),
@@ -664,6 +722,8 @@ async function captureRgbaFramesFromItem(params: {
     const player = new Player(container);
     player.loops = 1;
     player.clearsAfterStop = false;
+    player.setClipsToBounds(true);
+    player.setContentMode('AspectFit');
     player.setVideoItem(entity);
 
     const svgaFps = Math.max(6, Math.min(60, Number(entity.FPS || 20)));
@@ -678,8 +738,14 @@ async function captureRgbaFramesFromItem(params: {
       exportFps = Math.max(6, Number((targetCount / durationSec).toFixed(2)));
     }
 
-    const frames: Uint8Array[] = [];
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = dims.w;
+    outCanvas.height = dims.h;
+    const outCtx = outCanvas.getContext('2d')!;
+
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
     try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const canvas = container.querySelector('canvas');
       if (!canvas) throw new Error('تعذر قراءة لوحة SVGA');
 
@@ -690,7 +756,9 @@ async function captureRgbaFramesFromItem(params: {
             : 0;
         player.stepToFrame(frameIdx, false);
         await new Promise((r) => requestAnimationFrame(r));
-        frames.push(await canvasToPngBytes(canvas, colorStep));
+        outCtx.clearRect(0, 0, dims.w, dims.h);
+        outCtx.drawImage(canvas, 0, 0, dims.w, dims.h);
+        frames.push(await canvasToEncodedBytes(outCanvas, colorStep, frameMime));
         onProgress?.((i + 1) / targetCount);
       }
     } finally {
@@ -716,7 +784,7 @@ async function captureRgbaFramesFromItem(params: {
     const ctx = canvas.getContext('2d')!;
     const exportFps = fpsMode === 'original' ? 24 : Math.max(8, Math.min(60, fps));
     const total = Math.max(12, Math.round(2 * exportFps));
-    const frames: Uint8Array[] = [];
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
     for (let i = 0; i < total; i += 1) {
       const angle = (i / total) * Math.PI * 2;
       ctx.clearRect(0, 0, dims.w, dims.h);
@@ -741,13 +809,13 @@ async function captureRgbaFramesFromItem(params: {
       ctx.closePath();
       ctx.fill();
       ctx.restore();
-      frames.push(await canvasToPngBytes(canvas, colorStep));
+      frames.push(await canvasToEncodedBytes(canvas, colorStep, frameMime));
       onProgress?.((i + 1) / total);
     }
     return {frames, width: dims.w, height: dims.h, exportFps, durationSec: 2};
   }
 
-  // 5. Animated Raster (GIF / WebP / APNG) -> SVGA
+  // 5. Animated Raster (GIF / WebP / APNG) fallback frame capture
   if (item.url && (item.format === 'gif' || item.format === 'webp' || item.format === 'apng')) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
@@ -777,12 +845,12 @@ async function captureRgbaFramesFromItem(params: {
     c.width = dims.w;
     c.height = dims.h;
     const ctx = c.getContext('2d')!;
-    const frames: Uint8Array[] = [];
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
     const intervalMs = Math.max(30, Math.round(1000 / exportFps));
     for (let i = 0; i < count; i += 1) {
       ctx.clearRect(0, 0, dims.w, dims.h);
       ctx.drawImage(img, 0, 0, dims.w, dims.h);
-      frames.push(await canvasToPngBytes(c, colorStep));
+      frames.push(await canvasToEncodedBytes(c, colorStep, frameMime));
       await new Promise((r) => setTimeout(r, intervalMs));
       onProgress?.((i + 1) / count);
     }
@@ -795,7 +863,7 @@ async function captureRgbaFramesFromItem(params: {
     };
   }
 
-  // 6. Video (MP4 / MOV / VAP / YYEVA / Dual Channel) -> SVGA (Exact full duration!)
+  // 6. Video (MP4 / MOV / VAP / YYEVA / Dual Channel) fallback frame capture
   if (item.url) {
     const video = document.createElement('video');
     video.crossOrigin = 'anonymous';
@@ -868,7 +936,7 @@ async function captureRgbaFramesFromItem(params: {
       exportFps = Math.max(6, Number((count / duration).toFixed(2)));
     }
 
-    const frames: Uint8Array[] = [];
+    const frames: Array<{bytes: Uint8Array; mimeType: 'image/png' | 'image/webp'}> = [];
     for (let i = 0; i < count; i += 1) {
       video.currentTime = count > 1 ? Math.min(duration - 0.01, (i / (count - 1)) * duration) : 0;
       await new Promise<void>((resolve) => {
@@ -889,7 +957,7 @@ async function captureRgbaFramesFromItem(params: {
       } else {
         ctx.drawImage(video, 0, 0, dims.w, dims.h);
       }
-      frames.push(await canvasToPngBytes(c, colorStep));
+      frames.push(await canvasToEncodedBytes(c, colorStep, frameMime));
       onProgress?.((i + 1) / count);
     }
     return {
@@ -960,6 +1028,7 @@ export async function convertEffectFile(
       maxDim: svgaMaxDimMap[compressionLevel],
       colorStep: svgaColorStepMap[compressionLevel],
       maxFramesCap: 480,
+      frameMime: 'image/png',
       onProgress: (p) => {
         onStatus?.(
           `جاري تجهيز الإطارات (${Math.round(p * 100)}%)...`,
@@ -969,7 +1038,7 @@ export async function convertEffectFile(
     });
     onStatus?.('جاري ضغط وبناء ملف SVGA 2.0...', 88);
     const blob = await buildSvgaFromPngFrames(
-      captured.frames,
+      captured.frames.map((f) => f.bytes),
       captured.width,
       captured.height,
       captured.exportFps,
@@ -1002,14 +1071,27 @@ export async function convertEffectFile(
 
   if (needsFrameCapture) {
     onStatus?.('جاري رندرة جميع الإطارات بالمدة والفريمات الأصلية...', 10);
+    const uploadMaxDimMap: Record<StudioCompressionLevel, number> = {
+      high: 960,
+      balanced: 720,
+      compact: 540,
+      ultra: 400,
+    };
+    const isRasterTarget =
+      targetFormat === 'gif' || targetFormat === 'webp' || targetFormat === 'apng';
+    const targetMaxDim = isRasterTarget
+      ? Math.min(720, uploadMaxDimMap[compressionLevel])
+      : uploadMaxDimMap[compressionLevel];
+
     const captured = await captureRgbaFramesFromItem({
       item,
       fps,
       fpsMode,
       scalePercent,
-      maxDim: 1080,
+      maxDim: targetMaxDim,
       colorStep: 1,
-      maxFramesCap: 1500,
+      maxFramesCap: 900,
+      frameMime: 'image/webp',
       onProgress: (p) => {
         onStatus?.(
           `جاري تجهيز الإطارات (${Math.round(p * 100)}%)...`,
@@ -1017,17 +1099,41 @@ export async function convertEffectFile(
         );
       },
     });
+
+    // Keep total multipart upload safely under 22 MB to prevent HTTP 413 Payload Too Large on Cloud Run
+    const MAX_FRAMES_BYTES = 22 * 1024 * 1024;
+    let exportFrames = captured.frames;
+    let uploadFps = captured.exportFps;
+    const totalBytes = exportFrames.reduce((acc, f) => acc + f.bytes.byteLength, 0);
+    if (totalBytes > MAX_FRAMES_BYTES && exportFrames.length > 8) {
+      const keepRatio = MAX_FRAMES_BYTES / totalBytes;
+      const targetLen = Math.max(8, Math.floor(exportFrames.length * keepRatio));
+      const sampled: typeof exportFrames = [];
+      for (let i = 0; i < targetLen; i += 1) {
+        const srcIdx = Math.min(
+          exportFrames.length - 1,
+          Math.round((i / Math.max(1, targetLen - 1)) * (exportFrames.length - 1)),
+        );
+        sampled.push(exportFrames[srcIdx]);
+      }
+      exportFrames = sampled;
+      if (captured.durationSec > 0) {
+        uploadFps = Math.max(6, Number((exportFrames.length / captured.durationSec).toFixed(2)));
+      }
+    }
+
     capturedMeta = {
       durationSec: captured.durationSec,
-      exportFps: captured.exportFps,
-      framesCount: captured.frames.length,
+      exportFps: uploadFps,
+      framesCount: exportFrames.length,
     };
-    form.append('fps', String(captured.exportFps));
-    captured.frames.forEach((bytes, idx) => {
+    form.append('fps', String(uploadFps));
+    exportFrames.forEach((frame, idx) => {
+      const ext = frame.mimeType === 'image/webp' ? 'webp' : 'png';
       form.append(
         'frames',
-        new Blob([new Uint8Array(bytes)], {type: 'image/png'}),
-        `frame_${String(idx).padStart(5, '0')}.png`,
+        new Blob([new Uint8Array(frame.bytes)], {type: frame.mimeType}),
+        `frame_${String(idx).padStart(5, '0')}.${ext}`,
       );
     });
     if (audioMode === 'replace' && audioFile) {
@@ -1038,7 +1144,15 @@ export async function convertEffectFile(
   } else {
     form.append('fps', String(fps));
     onStatus?.('جاري إرسال الملف إلى محرك التحويل والضغط...', 25);
-    if (item.file) {
+
+    const preferSourceUrlOverLargeBuffer =
+      item.sourceKind === 'url' &&
+      Boolean(item.url && /^https?:\/\//i.test(item.url)) &&
+      Boolean(item.arrayBuffer && item.arrayBuffer.byteLength > 14 * 1024 * 1024);
+
+    if (preferSourceUrlOverLargeBuffer && item.url) {
+      form.append('sourceUrl', item.url);
+    } else if (item.file) {
       form.append('sourceFile', item.file);
     } else if (item.arrayBuffer) {
       form.append(
@@ -1047,7 +1161,14 @@ export async function convertEffectFile(
         item.name || `source.${item.format}`,
       );
     } else if (item.url) {
-      form.append('sourceUrl', item.url);
+      if (item.url.startsWith('blob:') || item.url.startsWith('data:')) {
+        const fetched = await fetch(item.url);
+        if (!fetched.ok) throw new Error('تعذر قراءة بيانات الملف المحلي للتحويل');
+        const b = await fetched.blob();
+        form.append('sourceFile', b, item.name || `source.${item.format}`);
+      } else {
+        form.append('sourceUrl', item.url);
+      }
     } else {
       throw new Error('لم يتم العثور على مصدر الملف');
     }
@@ -1058,22 +1179,26 @@ export async function convertEffectFile(
   }
 
   onStatus?.('جاري المعالجة والضغط عبر FFmpeg...', 76);
+  const authHeaders = await getStudioAuthHeadersAsync();
   const res = await fetch('/api/studio/convert', {
     method: 'POST',
     credentials: 'include',
-    headers: getStudioAuthHeaders(),
+    headers: authHeaders,
     body: form,
   });
 
   if (!res.ok) {
-    let errMsg = `فشل التحويل (${res.status})`;
+    let errMsg =
+      res.status === 413
+        ? 'حجم الملف أكبر من حد الرفع (32MB) — جرّب خفض دقة الأبعاد إلى 75% أو 50% أو اختيار ضغط أعلى'
+        : `فشل التحويل (${res.status})`;
     let codeRequired = false;
     try {
       const json = (await res.json()) as {error?: string; codeRequired?: boolean};
       if (json.error) errMsg = json.error;
       if (json.codeRequired) codeRequired = true;
     } catch {
-      // Ignore JSON error parse
+      // Ignore non-JSON error body
     }
     if (res.status === 403 && codeRequired) {
       throw new ActivationRequiredError(errMsg);

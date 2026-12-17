@@ -130,6 +130,8 @@ export async function listActivationCodesFromFirestore(): Promise<StudioAdminCod
       const data = d.data() as StudioAdminCodeRecord;
       return {
         ...data,
+        id: data.id || d.id,
+        code: (data.code || d.id).trim().toUpperCase(),
         note: data.note ?? undefined,
       };
     });

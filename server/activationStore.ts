@@ -691,4 +691,33 @@ export class ActivationStore {
       return {ok: false, error: 'تعذر الاتصال بخدمة التحقق من Firebase'};
     }
   }
+
+  async lookupUserSubscriptionInFirestore(
+    uid: string,
+    idToken: string,
+  ): Promise<{activeCode?: string | null; plan?: string | null; expiresAt?: string | null} | null> {
+    if (!uid || !idToken) return null;
+    try {
+      const res = await fetch(
+        `${FIRESTORE_BASE_URL}/users/${encodeURIComponent(uid)}?key=${FIREBASE_WEB_API_KEY}`,
+        {
+          headers: {Authorization: `Bearer ${idToken}`},
+          signal: AbortSignal.timeout(4500),
+        },
+      );
+      if (!res.ok) return null;
+      const docJson = (await res.json()) as {
+        fields?: Record<string, Record<string, unknown>>;
+      };
+      const f = docJson.fields;
+      if (!f) return null;
+      const activeCode = this.parseFirestoreString(f.activeCode);
+      const plan = this.parseFirestoreString(f.plan);
+      const expiresAt = this.parseFirestoreString(f.expiresAt);
+      if (!activeCode) return null;
+      return {activeCode, plan, expiresAt};
+    } catch {
+      return null;
+    }
+  }
 }

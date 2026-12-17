@@ -1,5 +1,6 @@
 import type {User} from 'firebase/auth';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   ArrowRightLeft,
@@ -291,6 +292,7 @@ export function EffectsStudioPage({
   const [convertAudioMode, setConvertAudioMode] = useState<'keep' | 'replace' | 'mute'>('keep');
   const [movAlpha, setMovAlpha] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
+  const [convertError, setConvertError] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState<{
     message: string;
     percent: number;
@@ -325,7 +327,9 @@ export function EffectsStudioPage({
   useEffect(() => {
     let active = true;
     void fetchStudioActivationStatus().then((st) => {
-      if (active) setLicense(st);
+      if (active) {
+        setLicense((prev) => (!st.activated && prev.activated ? prev : st));
+      }
     });
     return () => {
       active = false;
@@ -422,6 +426,10 @@ export function EffectsStudioPage({
     else if (activeFormat === 'apng') setTargetFormat('webp');
     else setTargetFormat('dual-channel');
   }, [activeFormat]);
+
+  useEffect(() => {
+    setConvertError(null);
+  }, [selectedItem?.id, targetFormat]);
 
   // Probe active item's audio & codec & VAP/YYEVA atom details via server ffprobe / client inspect
   useEffect(() => {
@@ -804,6 +812,7 @@ export function EffectsStudioPage({
 
     const chosenTarget = overrideTarget ?? targetFormat;
     setIsConverting(true);
+    setConvertError(null);
     setConvertProgress({
       message: isAr ? 'جاري التحضير...' : 'Preparing...',
       percent: 5,
@@ -842,10 +851,17 @@ export function EffectsStudioPage({
         setActivationModalOpen(true);
         return;
       }
+      const errMsg =
+        err instanceof Error && err.message
+          ? err.message
+          : isAr
+            ? 'تعذر إتمام التحويل — تحقق من صيغة الملف أو جرّب تقليل المقياس'
+            : 'Conversion failed — check the source file or lower the scale';
+      setConvertError(errMsg);
       onNotify(
         'error',
         isAr ? 'تعذر إتمام التحويل' : 'Conversion failed',
-        err instanceof Error ? err.message : undefined,
+        errMsg,
       );
     } finally {
       setIsConverting(false);
@@ -2354,6 +2370,32 @@ export function EffectsStudioPage({
                         style={{width: `${convertProgress.percent}%`}}
                       />
                     </div>
+                  </div>
+                )}
+
+                {/* Inline Conversion Error Banner */}
+                {convertError && !isConverting && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-rose-500/10 border border-rose-500/40 p-3 flex items-start gap-2.5 text-xs text-rose-100"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <p className="font-bold text-rose-200">
+                        {isAr ? 'تعذر إتمام التحويل' : 'Conversion Error'}
+                      </p>
+                      <p className="text-rose-100/90 leading-relaxed break-words">
+                        {convertError}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setConvertError(null)}
+                      aria-label={isAr ? 'إغلاق رسالة الخطأ' : 'Dismiss error'}
+                      className="p-1 rounded-lg text-rose-300 hover:text-white hover:bg-rose-500/20 shrink-0 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
 
