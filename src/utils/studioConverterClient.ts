@@ -1180,12 +1180,21 @@ export async function convertEffectFile(
 
   onStatus?.('جاري المعالجة والضغط عبر FFmpeg...', 76);
   const authHeaders = await getStudioAuthHeadersAsync();
-  const res = await fetch('/api/studio/convert', {
-    method: 'POST',
-    credentials: 'include',
-    headers: authHeaders,
-    body: form,
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/studio/convert', {
+      method: 'POST',
+      credentials: 'include',
+      headers: authHeaders,
+      body: form,
+    });
+  } catch (netErr) {
+    throw new Error(
+      netErr instanceof Error && netErr.message
+        ? `فشل الاتصال بالخادم: ${netErr.message}`
+        : 'فشل الاتصال بالخادم — تحقق من اتصال الإنترنت أو حجم الملف وجرّب مرة أخرى',
+    );
+  }
 
   if (!res.ok) {
     let errMsg =

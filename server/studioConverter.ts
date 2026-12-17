@@ -970,8 +970,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     }
 
     const baseRgba = isSourceSplitVideo ? getSplitDeconstructFilter() : '[0:v]format=rgba';
+    const dimMax = comp.svgaMaxDim;
     const svgaScale =
-      `scale='min(iw*${safeScale.toFixed(2)},${comp.svgaMaxDim})':'min(ih*${safeScale.toFixed(2)},${comp.svgaMaxDim})':force_original_aspect_ratio=decrease:flags=lanczos,` +
+      `scale='min(iw*${safeScale.toFixed(2)},${dimMax})':'min(ih*${safeScale.toFixed(2)},${dimMax})':force_original_aspect_ratio=decrease:flags=lanczos,` +
+      `pad=${dimMax}:${dimMax}:(ow-iw)/2:(oh-ih)/2:color=black@0,` +
       `scale=trunc(iw/2)*2:trunc(ih/2)*2`;
     let targetSvgaFps = safeFps;
     const estDuration = preDecodedDurationSec ?? probe?.durationSec;
@@ -1009,9 +1011,6 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     }
 
     const pngPaths = pngNames.map((n) => path.join(svgaFramesDir, n));
-    const firstFrameProbe = await probeMediaFile(pngPaths[0]);
-    const outW = firstFrameProbe.width || preDecodedWidth || 360;
-    const outH = firstFrameProbe.height || preDecodedHeight || 360;
     const finalFps =
       estDuration && estDuration > 0
         ? Math.max(6, Math.round(pngPaths.length / estDuration))
@@ -1019,8 +1018,8 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
 
     const svgaBuf = buildSvgaFileBufferFromPngPaths(
       pngPaths,
-      outW,
-      outH,
+      dimMax,
+      dimMax,
       finalFps,
       comp.svgaDeflateLevel,
     );
@@ -1193,6 +1192,10 @@ export async function convertStudioEffect(params: ConvertStudioParams): Promise<
     args.push('-map', '0:a:0', '-c:a', 'aac', '-b:a', comp.audioBitrate, '-ac', '2', '-ar', '44100');
   } else {
     args.push('-an');
+  }
+
+  if (targetAudioDurationSec && targetAudioDurationSec > 0) {
+    args.push('-t', targetAudioDurationSec.toFixed(3));
   }
 
   if (targetFormat === 'gif') {

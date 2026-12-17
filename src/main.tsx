@@ -4,6 +4,18 @@ import App from './App.tsx';
 import './firebase';
 import './index.css';
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason;
+    if (
+      reason instanceof TypeError &&
+      (reason.message?.includes('Failed to fetch') || reason.message?.includes('NetworkError'))
+    ) {
+      event.preventDefault();
+    }
+  });
+}
+
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   let swRegistration: ServiceWorkerRegistration | undefined;
   const hadController = Boolean(navigator.serviceWorker.controller);
